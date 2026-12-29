@@ -181,6 +181,9 @@ function validSettings(value: unknown): value is Settings {
 export function attachOnline(server: HttpServer) {
 	const io = new Server<ClientEvents, ServerEvents>(server, {
 		maxHttpBufferSize: 4096,
+		// 似た内容の位置情報と地形をまとめて圧縮する。
+		// 既定のレベル6より通信量は増えるが、CPU負荷を抑えるため3にする。
+		perMessageDeflate: { zlibDeflateOptions: { level: 3 } },
 	});
 	const rooms: Room[] = Array.from({ length: ROOM_COUNT }, (_, i) => ({
 		id: i + 1,
