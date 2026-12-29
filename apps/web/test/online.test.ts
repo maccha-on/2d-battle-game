@@ -47,6 +47,10 @@ it("名前だけで入室し、2人で手番、地形同期、切断、再戦を
 			return { socket, frames, rooms };
 		}
 		const host = await client();
+		expect(host.socket.io.engine.transport).toMatchObject({
+			name: "websocket",
+			ws: { extensions: "permessage-deflate" },
+		});
 		const guest = await client();
 		const outsider = await client();
 		expect(
