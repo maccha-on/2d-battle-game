@@ -1,0 +1,817 @@
+import "@fontsource/noto-sans-jp/700.css";
+import "@fontsource/m-plus-rounded-1c/japanese-800.css";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createRoot } from "react-dom/client";
+import {
+	aimFromDrag,
+	cancelAim,
+	chooseWeapon,
+	maps,
+	weapons,
+	type Stage,
+	airborne,
+	createBattle,
+	createPractice,
+	endMove,
+	fire,
+	fuelLeft,
+	HEIGHT,
+	MAX_WIND_LEVEL,
+	skip,
+	STEP,
+	tick,
+	WIDTH,
+	type Aim,
+	type Action,
+	type BattleFrame,
+	type Point,
+	type Result,
+	type PrivatePreview,
+	isAlive,
+} from "@game-2d-tank/game-core";
+import { renderer } from "./draw";
+import { OnlineLobby, unpackFrame, type MatchConnection } from "./online";
+import "./style.css";
+
+const names = ["ネコ", "イヌ"];
+const stages = Object.keys(maps) as Stage[];
+function fresh(stage: Stage = "meadow") {
+	return createBattle(stage, Math.floor(Math.random() * 2 ** 32));
+}
+
+function useBattle(online?: MatchConnection) {
+	const canvas = useRef<HTMLCanvasElement>(null);
+	const [battle, setBattle] = useState(() =>
+		online ? unpackFrame(online.latest) : fresh(),
+	);
+	const [result, setResult] = useState<Result | undefined>(
+		online?.latest.result,
+	);
+	const [seconds, setSeconds] = useState<number>();
+	const [frameInfo, setFrameInfo] = useState<BattleFrame | undefined>(
+		online?.latest,
+	);
+	const [locked, setLocked] = useState(false);
+	const [aim, setAim] = useState<Aim>();
+	const [sound, setSound] = useState(true);
+	const audio = useRef<Record<string, HTMLAudioElement>>({});
+	const enabled = useRef(true);
+	const actions = useRef({
+		reset: (_stage?: Stage) => {},
+		mode: (_practice: boolean) => {},
+		select: (_id: number) => {},
+		skip: () => {},
+		mine: () => {},
+		cancelBooking: () => {},
+	});
+	useEffect(() => {
+		const el = canvas.current;
+		if (!el) return;
+		const playerNames =
+			online?.initial.players.map((player) => player.name) ?? names;
+		const draw = renderer(el, playerNames);
+		let b = online ? unpackFrame(online.latest) : fresh();
+		const seat = online?.initial.players.findIndex(
+			(player) => player.id === online.playerId,
+		);
+		let deadline = online ? online.receivedAt + online.latest.remainingMs : 0;
+		let finished = Boolean(online?.latest.result);
+		let publicFrame: BattleFrame | undefined = online?.latest;
+		let privatePreview = online?.preview;
+		let publicBattle = b;
+		let sequence = 0;
+		let sentDirection: -1 | 0 | 1 = 0;
+		let shownSeconds = -1;
+		let drag: Point | undefined;
+		let preview: Aim | undefined;
+		let pointer: number | undefined;
+		const trail: Point[] = [];
+		const keys = new Set<string>();
+		function canControl() {
+			return (
+				!online ||
+				(!finished &&
+					!publicFrame?.replay &&
+					(publicFrame?.planning
+						? !privatePreview?.locked &&
+							seat !== undefined &&
+							!!publicBattle.tanks[seat] &&
+							isAlive(publicBattle.tanks[seat])
+						: b.active === seat) &&
+					b.phase === "move" &&
+					performance.now() < deadline)
+			);
+		}
+		function send(action: Action) {
+			if (
+				!online?.socket.connected ||
+				(!canControl() &&
+					!(
+						action.kind === "cancel" &&
+						publicFrame?.planning &&
+						privatePreview?.locked &&
+						!publicFrame.replay
+					))
+			)
+				return;
+			online.socket.emit(
+				"input",
+				{
+					match: online.initial.match,
+					turn: b.turn,
+					sequence: sequence++,
+					action,
+				},
+				() => {},
+			);
+		}
+		function moveOnline(direction: -1 | 0 | 1) {
+			if (!online || direction === sentDirection) return;
+			sentDirection = direction;
+			send({ kind: "move", direction });
+		}
+		function play(name: string) {
+			if (!enabled.current) return;
+			audio.current[name] ??= new Audio(`/se/${name}.mp3`);
+			const clip = audio.current[name];
+			clip.volume = 0.32;
+			clip.currentTime = 0;
+			void clip.play().catch(() => {
+				/* ブラウザが再生を制限しても操作は続ける */
+			});
+		}
+		function cancel() {
+			drag = undefined;
+			pointer = undefined;
+			preview = undefined;
+			setAim(undefined);
+		}
+		function update(next: typeof b) {
+			if (next === b) return;
+			if (
+				next.turn !== b.turn ||
+				(next.phase === "move" && b.phase === "settle") ||
+				(next.notice === "ワープホールで移動しました" &&
+					next.items.length < b.items.length)
+			)
+				keys.clear();
+			if (next.phase === "flight" && !b.shell) play("SINGLE_ATTACK");
+			if (next.hit && !b.hit && next.weapon !== 3) play("DROP_ROCK");
+			if (next.phase === "out" && b.phase !== "out") play("falling");
+			if (!next.shell) trail.length = 0;
+			b = next;
+			setBattle(b);
+			draw(b, preview, trail);
+		}
+		actions.current = {
+			reset(stage = b.stage) {
+				cancel();
+				keys.clear();
+				update(
+					b.practice ? createPractice(stage, b.wind, b.seed) : fresh(stage),
+				);
+			},
+			mode(practice: boolean) {
+				cancel();
+				keys.clear();
+				update(practice ? createPractice(b.stage, 0, b.seed) : fresh(b.stage));
+			},
+			select(id: number) {
+				if (online) send({ kind: "weapon", index: id });
+				else update(chooseWeapon(b, id));
+			},
+			mine() {
+				send({ kind: "mine" });
+			},
+			cancelBooking() {
+				cancel();
+				send({ kind: "cancel" });
+			},
+			skip() {
+				cancel();
+				if (online) send({ kind: "skip" });
+				else update(skip(b));
+			},
+		};
+		function showPreview() {
+			const mine = privatePreview;
+			if (
+				!publicFrame?.planning ||
+				publicFrame.replay ||
+				!mine ||
+				mine.turn !== publicBattle.turn ||
+				seat === undefined
+			)
+				return publicBattle;
+			const tanks = publicBattle.tanks.map((t, i) =>
+				i === seat
+					? { ...mine.tank, ammo: mine.tank.ammo.map((n) => n ?? Infinity) }
+					: t,
+			);
+			return {
+				...publicBattle,
+				tanks,
+				active: seat,
+				travel: mine.travel,
+				fuel: mine.fuel,
+				weapon: mine.weapon,
+			};
+		}
+		function receivePreview(value: PrivatePreview) {
+			if (
+				!online ||
+				value.match !== online.initial.match ||
+				value.turn !== publicBattle.turn ||
+				publicFrame?.replay
+			)
+				return;
+			privatePreview = value;
+			if (value.locked) {
+				keys.clear();
+				if (drag) cancel();
+			}
+			setLocked(value.locked);
+			update(showPreview());
+		}
+		function receive(frame: BattleFrame) {
+			if (!online || frame.match !== online.initial.match) return;
+			if (
+				frame.replay ||
+				b.turn !== frame.state.turn ||
+				frame.state.phase !== "move" ||
+				frame.remainingMs === 0
+			) {
+				if (drag) cancel();
+				keys.clear();
+				sentDirection = 0;
+			}
+			if (frame.state.shell) {
+				trail.push(frame.state.shell);
+				if (trail.length > 14) trail.shift();
+			}
+			deadline = performance.now() + frame.remainingMs;
+			finished = Boolean(frame.result);
+			setResult(frame.result);
+			if (privatePreview?.turn !== frame.state.turn) privatePreview = undefined;
+			publicFrame = frame;
+			setFrameInfo(frame);
+			setLocked(Boolean(frame.planning && privatePreview?.locked));
+			publicBattle = unpackFrame(frame, publicBattle.ground);
+			update(showPreview());
+		}
+		const point = (e: PointerEvent) => {
+			const rect = el.getBoundingClientRect();
+			return {
+				x: ((e.clientX - rect.left) * WIDTH) / rect.width,
+				y: ((e.clientY - rect.top) * HEIGHT) / rect.height,
+			};
+		};
+		function down(e: PointerEvent) {
+			if (
+				pointer !== undefined ||
+				!canControl() ||
+				e.button !== 0 ||
+				airborne(b) ||
+				(b.phase !== "move" && b.phase !== "aim")
+			)
+				return;
+			const p = point(e),
+				tank = b.tanks[b.active];
+			if (!tank) return;
+			if (Math.abs(p.x - tank.x) > 34 || p.y < tank.y - 70 || p.y > tank.y + 8)
+				return;
+			pointer = e.pointerId;
+			drag = p;
+			el?.setPointerCapture(pointer);
+			if (online) moveOnline(0);
+			else update(endMove(b));
+		}
+		function move(e: PointerEvent) {
+			if (!drag || pointer !== e.pointerId) return;
+			preview = aimFromDrag(drag, point(e));
+			setAim(preview);
+			draw(b, preview);
+		}
+		function up(e: PointerEvent) {
+			if (!drag || pointer !== e.pointerId) return;
+			const shot = aimFromDrag(drag, point(e));
+			cancel();
+			if (online) {
+				keys.clear();
+				if (shot) send({ kind: "fire", aim: shot });
+			} else update(shot ? fire(b, shot) : cancelAim(b));
+			draw(b);
+		}
+		function blur() {
+			keys.clear();
+			cancel();
+			if (online) moveOnline(0);
+			else update(cancelAim(b));
+			draw(b);
+		}
+		function keydown(e: KeyboardEvent) {
+			if (e.target instanceof HTMLSelectElement) return;
+			if (
+				e.code === "KeyM" &&
+				!e.repeat &&
+				!e.ctrlKey &&
+				!e.metaKey &&
+				!e.altKey
+			) {
+				actions.current.mine();
+				return;
+			}
+			if (
+				!e.ctrlKey &&
+				!e.metaKey &&
+				!e.altKey &&
+				/^(Digit|Numpad)[1-5]$/.test(e.code)
+			) {
+				actions.current.select(Number(e.code.slice(-1)) - 1);
+				return;
+			}
+			if (e.code === "Escape") {
+				blur();
+				return;
+			}
+			if (
+				!["ArrowLeft", "ArrowRight", "KeyA", "KeyD"].includes(e.code) ||
+				e.ctrlKey ||
+				e.metaKey ||
+				e.altKey
+			)
+				return;
+			e.preventDefault();
+			if (!e.repeat && b.phase === "move" && canControl()) keys.add(e.code);
+		}
+		function keyup(e: KeyboardEvent) {
+			keys.delete(e.code);
+		}
+		let frame = 0,
+			last = performance.now(),
+			dt = 0;
+		function loop(now: number) {
+			const left = keys.has("KeyA") || keys.has("ArrowLeft");
+			const right = keys.has("KeyD") || keys.has("ArrowRight");
+			const direction = left === right ? 0 : left ? -1 : 1;
+			if (online) {
+				const remaining = Math.ceil(Math.max(0, deadline - now) / 1000);
+				if (remaining !== shownSeconds) {
+					shownSeconds = remaining;
+					setSeconds(remaining);
+				}
+				if (canControl()) moveOnline(drag ? 0 : direction);
+				frame = requestAnimationFrame(loop);
+				return;
+			}
+			dt += Math.min((now - last) / 1000, 0.1);
+			last = now;
+			while (dt >= STEP) {
+				if (b.shell) {
+					trail.push(b.shell);
+					if (trail.length > 14) trail.shift();
+				}
+				update(tick(b, direction));
+				dt -= STEP;
+			}
+			frame = requestAnimationFrame(loop);
+		}
+		draw(b);
+		const resize = new ResizeObserver(() => draw(b, preview, trail));
+		resize.observe(el);
+		let mounted = true;
+		void document.fonts
+			.load('700 12px "Noto Sans JP"', `${playerNames.join("")}油弾+`)
+			.then(() => {
+				if (mounted) draw(b, preview, trail);
+			})
+			.catch(() => {
+				// 読み込めない場合もシステムフォントで表示する。
+			});
+		setBattle(b);
+		setResult(online?.latest.result);
+		online?.socket.on("battle", receive);
+		online?.socket.on("preview", receivePreview);
+		if (privatePreview) receivePreview(privatePreview);
+		frame = requestAnimationFrame(loop);
+		window.addEventListener("keydown", keydown);
+		window.addEventListener("keyup", keyup);
+		window.addEventListener("blur", blur);
+		el.addEventListener("pointerdown", down);
+		el.addEventListener("pointermove", move);
+		el.addEventListener("pointerup", up);
+		el.addEventListener("pointercancel", blur);
+		return () => {
+			mounted = false;
+			online?.socket.off("battle", receive);
+			online?.socket.off("preview", receivePreview);
+			cancelAnimationFrame(frame);
+			resize.disconnect();
+			window.removeEventListener("keydown", keydown);
+			window.removeEventListener("keyup", keyup);
+			window.removeEventListener("blur", blur);
+			el.removeEventListener("pointerdown", down);
+			el.removeEventListener("pointermove", move);
+			el.removeEventListener("pointerup", up);
+			el.removeEventListener("pointercancel", blur);
+		};
+	}, [online]);
+	function toggle() {
+		enabled.current = !sound;
+		setSound(!sound);
+		if (sound) for (const clip of Object.values(audio.current)) clip.pause();
+	}
+	return {
+		canvas,
+		battle,
+		aim,
+		sound,
+		toggle,
+		actions,
+		result,
+		seconds,
+		frameInfo,
+		locked,
+	};
+}
+
+function Gauge({
+	label,
+	value,
+	maximum,
+	speed = false,
+}: {
+	label: string;
+	value: number;
+	maximum: number;
+	speed?: boolean;
+}) {
+	const width = (Math.min(speed ? 100 : maximum, 160) / 160) * 100;
+	const marks = [];
+	if (!speed) {
+		for (let amount = 25; amount < maximum; amount += 25) {
+			marks.push(
+				`linear-gradient(#8295a9, #8295a9) ${(amount * 100) / maximum}% / 1px 100% no-repeat`,
+			);
+		}
+		marks.push("#465c75");
+	}
+	return (
+		<div className="gauge">
+			<span>{label}</span>
+			<div className="gauge-space">
+				<div
+					className={speed ? "gauge-track speed" : "gauge-track"}
+					style={{
+						width: `${width}%`,
+						background: speed ? undefined : marks.join(", "),
+					}}
+				>
+					<meter aria-label={label} max={maximum} value={value} />
+					<div
+						className="gauge-fill"
+						aria-hidden="true"
+						style={{ width: `${(value / maximum) * 100}%` }}
+					/>
+				</div>
+			</div>
+			{!speed && <strong>{value}</strong>}
+		</div>
+	);
+}
+
+function WindIndicator({ level }: { level: number }) {
+	const strength = Math.abs(level);
+	const description =
+		level === 0
+			? "無風"
+			: `${level < 0 ? "左向き" : "右向き"}、強さ${strength}（全${MAX_WIND_LEVEL}段階）`;
+	return (
+		<span
+			className="wind"
+			role="img"
+			aria-label={`風 ${description}`}
+			title={description}
+		>
+			<span aria-hidden="true">風</span>
+			<span className="wind-track" aria-hidden="true">
+				<span
+					className="wind-fill"
+					style={{
+						width: `${(strength / MAX_WIND_LEVEL) * 50}%`,
+						...(level < 0 ? { right: "50%" } : { left: "50%" }),
+					}}
+				/>
+			</span>
+		</span>
+	);
+}
+
+function GameBoard({
+	online,
+	controls,
+	openOnline,
+}: {
+	online?: MatchConnection;
+	controls?: ReactNode;
+	openOnline?: () => void;
+}) {
+	const {
+		canvas,
+		battle: b,
+		aim,
+		sound,
+		toggle,
+		actions,
+		result,
+		seconds,
+		frameInfo,
+		locked,
+	} = useBattle(online);
+	const playerNames =
+		online?.initial.players.map((player) => player.name) ?? names;
+	const seat =
+		online?.initial.players.findIndex((p) => p.id === online.playerId) ?? -1;
+	const planning = frameInfo?.planning;
+	const replay = frameInfo?.replay;
+	const localTank = b.tanks[seat];
+	const publicTank = frameInfo?.state.tanks[seat];
+	const yourTurn =
+		!online ||
+		Boolean(
+			!replay &&
+				(planning
+					? publicTank && publicTank.hp > 0 && publicTank.y < HEIGHT && !locked
+					: b.active === seat),
+		);
+	const fuel = fuelLeft(b);
+	const falling = airborne(b) && b.phase !== "out";
+	const available =
+		(b.phase === "move" || b.phase === "aim") &&
+		yourTurn &&
+		(!online || (!result && seconds !== 0));
+	const active = b.tanks[b.active];
+	const practice = b.practice;
+	const last = b.phase === "flight" ? undefined : practice?.last;
+	const lastAngle = last
+		? Math.round(
+				(Math.atan2(-last.aim.y, Math.abs(last.aim.x)) * 180) / Math.PI,
+			)
+		: undefined;
+	const survivors = playerNames.filter((_, id) => {
+		const t = b.tanks[id];
+		return t && t.hp > 0 && t.y < HEIGHT;
+	});
+	const winner = online?.initial.players.find(
+		(player) => player.id === result?.winnerId,
+	);
+	const resultReason =
+		result?.reason === "inactive"
+			? "無操作"
+			: result?.reason === "water"
+				? "水没"
+				: result?.reason === "disconnect"
+					? "切断"
+					: result?.reason === "forfeit"
+						? "ギブアップ"
+						: undefined;
+	const prompt = result
+		? `${winner ? `${winner.name}さんの勝ちです` : result.winnerTeam ? `${result.winnerTeam === "red" ? "赤" : "青"}チームの勝ちです` : "引き分けです"}${resultReason ? `（${resultReason}）` : ""}`
+		: replay
+			? "予約した行動を再生しています"
+			: planning && locked
+				? "予約しました。ほかのプレイヤーを待っています"
+				: b.phase === "out"
+					? practice
+						? "場外に落下しました ／ リセットで練習を再開できます"
+						: `${survivors.length === 1 ? `${survivors[0]}の勝ちです` : "引き分けです"} ／ リセットで再戦できます`
+					: falling
+						? "戦車が落下しています"
+						: b.phase === "aim" || aim
+							? planning
+								? "離すと砲撃を予約します ／ Escで取り消せます"
+								: "離すと発射します ／ Escで取り消せます"
+							: b.phase === "flight"
+								? "砲弾が飛んでいます"
+								: b.phase === "settle"
+									? b.notice || "砲弾が着弾しました"
+									: !yourTurn
+										? "相手の操作を待っています"
+										: online && seconds === 0
+											? "手番が切り替わるまでお待ちください"
+											: fuel === 0
+												? "燃料が切れました ／ ドラッグで砲撃できます"
+												: online
+													? "左右キーで移動できます ／ 逆にドラッグして離すと発射します"
+													: "左右キーで移動できます ／ 撃ちたい方向と逆にドラッグして離すと発射します";
+	return (
+		<main>
+			<header>
+				<h1>
+					<svg viewBox="0 0 48 48" aria-hidden="true">
+						<rect width="48" height="48" rx="15" fill="#ffbf47" />
+						<path
+							d="M10 30V13l9 6h10l9-6v17q-14 13-28 0"
+							fill="#fff9db"
+							stroke="currentColor"
+							strokeWidth="3"
+							strokeLinejoin="round"
+						/>
+						<circle cx="18" cy="26" r="2" />
+						<circle cx="30" cy="26" r="2" />
+						<path d="M22 30h4l-2 3z" />
+					</svg>
+					どうぶつ戦車隊
+				</h1>
+				<nav>
+					{online ? (
+						controls
+					) : (
+						<>
+							<select
+								aria-label="モード"
+								value={practice ? "practice" : "battle"}
+								onChange={(e) => {
+									if (e.target.value === "online") openOnline?.();
+									else actions.current.mode(e.target.value === "practice");
+								}}
+							>
+								<option value="battle">ローカル対戦</option>
+								<option value="practice">射撃練習</option>
+								<option value="online">オンライン対戦</option>
+							</select>
+							<select
+								aria-label="マップ"
+								value={b.stage}
+								onChange={(e) => actions.current.reset(e.target.value as Stage)}
+							>
+								{stages.map((stage) => (
+									<option key={stage} value={stage}>
+										{maps[stage].name} ・ {maps[stage].hint}
+									</option>
+								))}
+							</select>
+						</>
+					)}
+					<button type="button" onClick={toggle} aria-pressed={sound}>
+						効果音 {sound ? "ON" : "OFF"}
+					</button>
+					{!online && (
+						<button type="button" onClick={() => actions.current.reset()}>
+							↻ リセット
+						</button>
+					)}
+				</nav>
+			</header>
+			<section className={b.active ? "red" : "blue"}>
+				<div className="field">
+					<canvas
+						width={WIDTH * 1.5}
+						height={HEIGHT * 1.5}
+						ref={canvas}
+						aria-label={
+							practice
+								? `${maps[b.stage].name}の射撃練習場`
+								: maps[b.stage].name
+						}
+					/>
+				</div>
+				<div className="panel">
+					<div className="gauges">
+						<Gauge label="燃料" value={fuel} maximum={b.fuel} />
+						<Gauge label="弾速" value={aim?.power ?? 0} maximum={1} speed />
+						<WindIndicator level={b.wind} />
+					</div>
+					{practice && (
+						<div className="practice-record">
+							<span>
+								発射 {practice.shots}　命中 {practice.hits}
+							</span>
+							{last && (
+								<Gauge
+									label={`前回 ${last.aim.x < 0 ? "左" : "右"} ${lastAngle}°`}
+									value={last.aim.power}
+									maximum={1}
+									speed
+								/>
+							)}
+							{last && !last.impact && <span>砲弾が場外に出ました</span>}
+						</div>
+					)}
+					<div className="buttons">
+						{weapons.map((w, i) => {
+							const count = active?.ammo[i] ?? 0;
+							return (
+								<button
+									type="button"
+									key={w.name}
+									disabled={!available || count === 0}
+									title={w.tip}
+									aria-pressed={b.weapon === i}
+									onClick={() => actions.current.select(i)}
+								>
+									<kbd>{i + 1}</kbd>
+									<svg viewBox="0 0 32 32" aria-hidden="true">
+										<path
+											fill={
+												["#96bad4", "#fa8060", "#ffab38", "#9961ef", "#56c29c"][
+													i
+												]
+											}
+											stroke="#223247"
+											strokeWidth="2"
+											strokeLinejoin="round"
+											d={
+												[
+													"M12 6h8v5a10 10 0 1 1-8 0Z M16 6q1-6 8-3",
+													"M5 19L19 5L29 3L27 13L13 27Z M4 22l6 6",
+													"M15 1l4 10 10-5-6 11 8 6-12-1-4 9-3-10-11 1 8-7-6-9 10 5Z",
+													"M16 2a14 14 0 1 0 14 14 11 11 0 1 1-12-9 6 6 0 1 1-5 10Q25 24 27 12Q27 3 16 2",
+													"M3 28L28 3 25 14 16 23Z M10 21l9 2 M16 15l9 1 M22 9l5 1",
+												][i]
+											}
+										/>
+									</svg>
+									{w.name}
+									<strong>{count === Infinity ? "∞" : count}</strong>
+								</button>
+							);
+						})}
+						{online && localTank?.character === "fox" && (
+							<button
+								type="button"
+								disabled={!available || falling || !localTank.minesLeft}
+								onClick={() => actions.current.mine()}
+							>
+								地雷 {localTank.minesLeft ?? 0}（M）
+							</button>
+						)}
+						{planning && locked && (
+							<button
+								type="button"
+								className="pass"
+								disabled={seconds === 0}
+								onClick={() => actions.current.cancelBooking()}
+							>
+								予約取消
+							</button>
+						)}
+						{!practice && !locked && (
+							<button
+								type="button"
+								className="pass"
+								disabled={falling || !available}
+								onClick={() => actions.current.skip()}
+							>
+								{planning ? "移動だけ予約" : "ターン終了"}
+							</button>
+						)}
+					</div>
+					{frameInfo?.warning && !result && (
+						<p className="match-warning">{frameInfo.warning}</p>
+					)}
+					<div className="summary">
+						<b>
+							{practice
+								? "射撃練習"
+								: planning
+									? `ラウンド${b.round ?? 1}　予約 ${planning.ready}/${planning.eligible}`
+									: replay
+										? `ラウンド${b.round ?? 1}　同時再生`
+										: `ターン${b.turn}　${result || b.phase === "out" ? "終了" : `${playerNames[b.active]}の手番`}`}
+						</b>
+						<span role="status">{prompt}</span>
+						<span className="summary-note">
+							{online && !result && !replay && b.phase === "move"
+								? `残り ${seconds ?? 20}秒`
+								: !practice && b.phase === "move"
+									? b.notice
+									: ""}
+						</span>
+					</div>
+				</div>
+			</section>
+		</main>
+	);
+}
+
+function App() {
+	const [online, setOnline] = useState(false);
+	return online ? (
+		<OnlineLobby
+			back={() => setOnline(false)}
+			renderMatch={(connection, controls) => (
+				<GameBoard
+					key={connection.initial.match}
+					online={connection}
+					controls={controls}
+				/>
+			)}
+		/>
+	) : (
+		<GameBoard openOnline={() => setOnline(true)} />
+	);
+}
+
+const root = document.getElementById("root");
+if (root) createRoot(root).render(<App />);
