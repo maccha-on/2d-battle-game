@@ -1,5 +1,4 @@
 import "@fontsource/noto-sans-jp/700.css";
-import "@fontsource/m-plus-rounded-1c/japanese-800.css";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -26,15 +25,24 @@ import {
 	type BattleFrame,
 	type Point,
 	type Result,
+	type EliminationReason,
 	type PrivatePreview,
 	isAlive,
 } from "@game-2d-tank/game-core";
-import { renderer } from "./draw";
+import { playerColor, renderer } from "./draw";
 import { OnlineLobby, unpackFrame, type MatchConnection } from "./online";
 import "./style.css";
 
 const names = ["ネコ", "イヌ"];
 const stages = Object.keys(maps) as Stage[];
+const eliminationLabels: Record<EliminationReason, string> = {
+	knockout: "HP 0",
+	fall: "場外落下",
+	water: "水没",
+	forfeit: "ギブアップ",
+	disconnect: "切断",
+	inactive: "無操作",
+};
 function fresh(stage: Stage = "meadow") {
 	return createBattle(stage, Math.floor(Math.random() * 2 ** 32));
 }
@@ -54,6 +62,8 @@ function useBattle(online?: MatchConnection) {
 	const [locked, setLocked] = useState(false);
 	const [aim, setAim] = useState<Aim>();
 	const [sound, setSound] = useState(true);
+	const [inputError, setInputError] = useState("");
+	const [localWins, setLocalWins] = useState([0, 0]);
 	const audio = useRef<Record<string, HTMLAudioElement>>({});
 	const enabled = useRef(true);
 	const actions = useRef({
@@ -69,11 +79,11 @@ function useBattle(online?: MatchConnection) {
 		if (!el) return;
 		const playerNames =
 			online?.initial.players.map((player) => player.name) ?? names;
-		const draw = renderer(el, playerNames);
-		let b = online ? unpackFrame(online.latest) : fresh();
 		const seat = online?.initial.players.findIndex(
 			(player) => player.id === online.playerId,
 		);
+		const draw = renderer(el, playerNames, seat);
+		let b = online ? unpackFrame(online.latest) : fresh();
 		let deadline = online ? online.receivedAt + online.latest.remainingMs : 0;
 		let finished = Boolean(online?.latest.result);
 		let publicFrame: BattleFrame | undefined = online?.latest;
@@ -114,7 +124,7 @@ function useBattle(online?: MatchConnection) {
 					))
 			)
 				return;
-			online.socket.emit(
+			online.socket.timeout(2500).emit(
 				"input",
 				{
 					match: online.initial.match,
@@ -122,7 +132,12 @@ function useBattle(online?: MatchConnection) {
 					sequence: sequence++,
 					action,
 				},
-				() => {},
+				(error, response) => {
+					if (action.kind !== "move")
+						setInputError(
+							error ? "サーバーから応答がありません" : (response?.error ?? ""),
+						);
+				},
 			);
 		}
 		function moveOnline(direction: -1 | 0 | 1) {
@@ -130,9 +145,9 @@ function useBattle(online?: MatchConnection) {
 			sentDirection = direction;
 			send({ kind: "move", direction });
 		}
-		function play(name: string) {
+		function play(name: string, extension = "mp3") {
 			if (!enabled.current) return;
-			audio.current[name] ??= new Audio(`/se/${name}.mp3`);
+			audio.current[name] ??= new Audio(`/se/${name}.${extension}`);
 			const clip = audio.current[name];
 			clip.volume = 0.32;
 			clip.currentTime = 0;
@@ -155,8 +170,31 @@ function useBattle(online?: MatchConnection) {
 					next.items.length < b.items.length)
 			)
 				keys.clear();
-			if (next.phase === "flight" && !b.shell) play("SINGLE_ATTACK");
-			if (next.hit && !b.hit && next.weapon !== 3) play("DROP_ROCK");
+			if (next.events !== b.events) {
+				const last = b.events?.at(-1)?.id ?? 0;
+				const added = next.events?.filter((event) => event.id > last) ?? [];
+				if (added.some((event) => event.kind === "shot")) play("SINGLE_ATTACK");
+				if (
+					added.some(
+						(event) => event.kind === "impact" && event.effect === "blast",
+					)
+				)
+					play("DROP_ROCK");
+			}
+			if (
+				!online &&
+				!next.practice &&
+				next.phase === "out" &&
+				b.phase !== "out"
+			) {
+				const players = next.tanks.filter(isAlive);
+				if (players.length === 1) {
+					const winner = next.tanks.findIndex(isAlive);
+					setLocalWins((wins) =>
+						wins.map((count, i) => count + Number(i === winner)),
+					);
+				}
+			}
 			if (next.phase === "out" && b.phase !== "out") play("falling");
 			if (!next.shell) trail.length = 0;
 			b = next;
@@ -236,6 +274,15 @@ function useBattle(online?: MatchConnection) {
 		function receive(frame: BattleFrame) {
 			if (!online || frame.match !== online.initial.match) return;
 			if (
+				seat === frame.state.active &&
+				!frame.planning &&
+				!frame.replay &&
+				frame.state.phase === "move" &&
+				b.turn !== frame.state.turn
+			)
+				play("turn", "wav");
+			if (b.turn !== frame.state.turn || frame.result) setInputError("");
+			if (
 				frame.replay ||
 				b.turn !== frame.state.turn ||
 				frame.state.phase !== "move" ||
@@ -287,7 +334,22 @@ function useBattle(online?: MatchConnection) {
 			else update(endMove(b));
 		}
 		function move(e: PointerEvent) {
-			if (!drag || pointer !== e.pointerId) return;
+			if (!drag) {
+				const p = point(e);
+				const tank = b.tanks[b.active];
+				if (el)
+					el.style.cursor =
+						canControl() &&
+						!airborne(b) &&
+						tank &&
+						Math.abs(p.x - tank.x) <= 34 &&
+						p.y >= tank.y - 70 &&
+						p.y <= tank.y + 8
+							? "grab"
+							: "default";
+				return;
+			}
+			if (pointer !== e.pointerId) return;
 			preview = aimFromDrag(drag, point(e));
 			setAim(preview);
 			draw(b, preview);
@@ -299,7 +361,10 @@ function useBattle(online?: MatchConnection) {
 			if (online) {
 				keys.clear();
 				if (shot) send({ kind: "fire", aim: shot });
-			} else update(shot ? fire(b, shot) : cancelAim(b));
+			} else {
+				const fired = shot ? fire(b, shot) : b;
+				update(fired === b ? cancelAim(b) : fired);
+			}
 			draw(b);
 		}
 		function blur() {
@@ -377,8 +442,18 @@ function useBattle(online?: MatchConnection) {
 			frame = requestAnimationFrame(loop);
 		}
 		draw(b);
-		const resize = new ResizeObserver(() => draw(b, preview, trail));
+		const field = el.parentElement;
+		const board = el.closest("section");
+		const resize = new ResizeObserver(() => {
+			if (field && board) {
+				const inset =
+					el.getBoundingClientRect().left - field.getBoundingClientRect().left;
+				board.style.setProperty("--map-inset", `${Math.max(0, inset)}px`);
+			}
+			draw(b, preview, trail);
+		});
 		resize.observe(el);
+		if (field) resize.observe(field);
 		let mounted = true;
 		void document.fonts
 			.load('700 12px "Noto Sans JP"', `${playerNames.join("")}油弾+`)
@@ -390,6 +465,13 @@ function useBattle(online?: MatchConnection) {
 			});
 		setBattle(b);
 		setResult(online?.latest.result);
+		if (
+			online &&
+			seat === b.active &&
+			b.phase === "move" &&
+			!online.latest.planning
+		)
+			play("turn", "wav");
 		online?.socket.on("battle", receive);
 		online?.socket.on("preview", receivePreview);
 		if (privatePreview) receivePreview(privatePreview);
@@ -432,6 +514,8 @@ function useBattle(online?: MatchConnection) {
 		seconds,
 		frameInfo,
 		locked,
+		inputError,
+		localWins,
 	};
 }
 
@@ -446,7 +530,7 @@ function Gauge({
 	maximum: number;
 	speed?: boolean;
 }) {
-	const width = (Math.min(speed ? 100 : maximum, 160) / 160) * 100;
+	const width = speed ? 100 : (Math.min(maximum, 160) / 160) * 100;
 	const marks = [];
 	if (!speed) {
 		for (let amount = 25; amount < maximum; amount += 25) {
@@ -459,7 +543,7 @@ function Gauge({
 	return (
 		<div className="gauge">
 			<span>{label}</span>
-			<div className="gauge-space">
+			<div className={speed ? "gauge-space speed-space" : "gauge-space"}>
 				<div
 					className={speed ? "gauge-track speed" : "gauge-track"}
 					style={{
@@ -527,6 +611,8 @@ function GameBoard({
 		seconds,
 		frameInfo,
 		locked,
+		inputError,
+		localWins,
 	} = useBattle(online);
 	const playerNames =
 		online?.initial.players.map((player) => player.name) ?? names;
@@ -566,15 +652,44 @@ function GameBoard({
 		(player) => player.id === result?.winnerId,
 	);
 	const resultReason =
-		result?.reason === "inactive"
-			? "無操作"
-			: result?.reason === "water"
-				? "水没"
-				: result?.reason === "disconnect"
-					? "切断"
-					: result?.reason === "forfeit"
-						? "ギブアップ"
-						: undefined;
+		result?.reason === "multiple"
+			? "同時脱落"
+			: result && eliminationLabels[result.reason];
+	const latestLog = b.events?.flatMap((event) => {
+		if (event.kind === "damage")
+			return [
+				{
+					id: event.id,
+					text: `${playerNames[event.actor]}の${event.mine ? "地雷" : weapons[event.weapon]?.name} → ${playerNames[event.target]} −${event.amount} HP`,
+				},
+			];
+		if (event.kind === "item")
+			return [
+				{
+					id: event.id,
+					text: `${playerNames[event.actor]}が${event.item}を取得しました`,
+				},
+			];
+		if (event.kind === "elimination")
+			return [
+				{
+					id: event.id,
+					text: `${playerNames[event.target]}が脱落しました（${eliminationLabels[event.reason]}）`,
+				},
+			];
+		return [];
+	});
+	const summaryPlayers =
+		result?.players ??
+		(!online && !practice && b.phase === "out"
+			? playerNames.map((name, i) => ({
+					id: String(i),
+					name,
+					hp: b.tanks[i]?.hp ?? 0,
+					wins: localWins[i] ?? 0,
+					elimination: undefined,
+				}))
+			: undefined);
 	const prompt = result
 		? `${winner ? `${winner.name}さんの勝ちです` : result.winnerTeam ? `${result.winnerTeam === "red" ? "赤" : "青"}チームの勝ちです` : "引き分けです"}${resultReason ? `（${resultReason}）` : ""}`
 		: replay
@@ -595,15 +710,15 @@ function GameBoard({
 								? "砲弾が飛んでいます"
 								: b.phase === "settle"
 									? b.notice || "砲弾が着弾しました"
-									: !yourTurn
-										? "相手の操作を待っています"
-										: online && seconds === 0
-											? "手番が切り替わるまでお待ちください"
-											: fuel === 0
-												? "燃料が切れました ／ ドラッグで砲撃できます"
-												: online
-													? "左右キーで移動できます ／ 逆にドラッグして離すと発射します"
-													: "左右キーで移動できます ／ 撃ちたい方向と逆にドラッグして離すと発射します";
+									: publicTank && (publicTank.hp <= 0 || publicTank.y >= HEIGHT)
+										? "脱落しました。観戦中です"
+										: !yourTurn
+											? "相手の操作を待っています"
+											: online && seconds === 0
+												? "手番が切り替わるまでお待ちください"
+												: fuel === 0
+													? "燃料が切れました ／ ドラッグで砲撃できます"
+													: "左右キーで移動できます ／ 戦車を撃ちたい方向と逆に引いて離します";
 	return (
 		<main>
 			<header>
@@ -632,6 +747,7 @@ function GameBoard({
 								aria-label="モード"
 								value={practice ? "practice" : "battle"}
 								onChange={(e) => {
+									e.currentTarget.blur();
 									if (e.target.value === "online") openOnline?.();
 									else actions.current.mode(e.target.value === "practice");
 								}}
@@ -643,7 +759,10 @@ function GameBoard({
 							<select
 								aria-label="マップ"
 								value={b.stage}
-								onChange={(e) => actions.current.reset(e.target.value as Stage)}
+								onChange={(e) => {
+									e.currentTarget.blur();
+									actions.current.reset(e.currentTarget.value as Stage);
+								}}
 							>
 								{stages.map((stage) => (
 									<option key={stage} value={stage}>
@@ -653,18 +772,82 @@ function GameBoard({
 							</select>
 						</>
 					)}
+					{!online && (
+						<button type="button" onClick={openOnline}>
+							オンライン対戦
+						</button>
+					)}
+					<details className="game-help">
+						<summary>遊び方</summary>
+						<div>
+							<p>左右キーで移動し、戦車を撃ちたい方向と逆に引いて離します。</p>
+							<ul>
+								{weapons.map((weapon) => (
+									<li key={weapon.name}>
+										{weapon.name}　{weapon.tip}
+									</li>
+								))}
+							</ul>
+							<p>
+								物資は回復・燃料・特殊弾・ワープホールです。水面の点線は次の水位を示します。
+							</p>
+						</div>
+					</details>
 					<button type="button" onClick={toggle} aria-pressed={sound}>
 						効果音 {sound ? "ON" : "OFF"}
 					</button>
 					{!online && (
-						<button type="button" onClick={() => actions.current.reset()}>
+						<button
+							type="button"
+							onClick={() => {
+								if (
+									b.phase === "out" ||
+									window.confirm("この対戦・練習をリセットしますか？")
+								)
+									actions.current.reset();
+							}}
+						>
 							↻ リセット
 						</button>
 					)}
 				</nav>
 			</header>
-			<section className={b.active ? "red" : "blue"}>
+			<section>
 				<div className="field">
+					{online && !result && !replay && b.phase === "move" && (
+						<div
+							className={`turn-chip ${yourTurn && (seconds ?? 20) <= 5 ? "urgent" : ""}`}
+							style={{ borderColor: playerColor(active, b.active) }}
+						>
+							{yourTurn
+								? planning
+									? "予約受付中です"
+									: "あなたの番です"
+								: planning
+									? "予約を待っています"
+									: `${playerNames[b.active]}の手番です`}
+							<span>残り {seconds ?? 20}秒</span>
+						</div>
+					)}
+					{summaryPlayers && (
+						<div className="result-card">
+							<h2>{prompt.split(" ／ ")[0]?.split("（")[0]}</h2>
+							<ul>
+								{summaryPlayers.map((p) => (
+									<li key={p.id}>
+										<strong>{p.name}</strong>
+										<span>
+											HP {p.hp}
+											{p.elimination
+												? `・${eliminationLabels[p.elimination]}`
+												: ""}
+										</span>
+										<span>通算 {p.wins}勝</span>
+									</li>
+								))}
+							</ul>
+						</div>
+					)}
 					<canvas
 						width={WIDTH * 1.5}
 						height={HEIGHT * 1.5}
@@ -743,7 +926,8 @@ function GameBoard({
 								disabled={!available || falling || !localTank.minesLeft}
 								onClick={() => actions.current.mine()}
 							>
-								地雷 {localTank.minesLeft ?? 0}（M）
+								<kbd>M</kbd>
+								地雷 <strong>{localTank.minesLeft ?? 0}</strong>
 							</button>
 						)}
 						{planning && locked && (
@@ -771,7 +955,11 @@ function GameBoard({
 						<p className="match-warning">{frameInfo.warning}</p>
 					)}
 					<div className="summary">
-						<b>
+						<b
+							style={{
+								background: `color-mix(in srgb, ${playerColor(active, b.active)}, white 65%)`,
+							}}
+						>
 							{practice
 								? "射撃練習"
 								: planning
@@ -780,15 +968,21 @@ function GameBoard({
 										? `ラウンド${b.round ?? 1}　同時再生`
 										: `ターン${b.turn}　${result || b.phase === "out" ? "終了" : `${playerNames[b.active]}の手番`}`}
 						</b>
-						<span role="status">{prompt}</span>
+						<span role="status">{inputError || prompt}</span>
 						<span className="summary-note">
-							{online && !result && !replay && b.phase === "move"
-								? `残り ${seconds ?? 20}秒`
-								: !practice && b.phase === "move"
-									? b.notice
-									: ""}
+							{!online && !practice && b.phase === "move" ? b.notice : ""}
 						</span>
 					</div>
+					{online && latestLog?.length ? (
+						<details className="battle-log">
+							<summary>ゲームログ</summary>
+							<ul>
+								{latestLog.slice(-4).map((entry) => (
+									<li key={entry.id}>{entry.text}</li>
+								))}
+							</ul>
+						</details>
+					) : null}
 				</div>
 			</section>
 		</main>

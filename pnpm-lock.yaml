@@ -39,9 +39,6 @@ importers:
 
   apps/web:
     dependencies:
-      '@fontsource/m-plus-rounded-1c':
-        specifier: ^6.0.0
-        version: 6.0.0
       '@fontsource/noto-sans-jp':
         specifier: ^6.0.0
         version: 6.0.0
@@ -143,9 +140,6 @@ packages:
     engines: {node: '>=14.21.3'}
     cpu: [x64]
     os: [win32]
-
-  '@fontsource/m-plus-rounded-1c@6.0.0':
-    resolution: {integrity: sha512-xrjGJXlr1VOwpDzGngr1b7aeNOyBcZcWIj9O+PFk5kpi1g2rBBKJcU3w+cT0KZHW3C9UBKqypnFPmBbDlhOBWA==}
 
   '@fontsource/noto-sans-jp@6.0.0':
     resolution: {integrity: sha512-lBzmqE1RtFobYYG/YBDA7EdVw77bY704uz20iy0jDpwG75/dllVHIyAcVgd/Tafgcvnz9nRlfAnhSj0AtQBnkA==}
@@ -1130,8 +1124,6 @@ snapshots:
 
   '@biomejs/cli-win32-x64@2.6.12':
     optional: true
-
-  '@fontsource/m-plus-rounded-1c@6.0.0': {}
 
   '@fontsource/noto-sans-jp@6.0.0': {}
 

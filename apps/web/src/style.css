@@ -17,6 +17,14 @@ main {
 	width: min(98vw, 1400px);
 	margin: 0 auto;
 }
+main:has(.field) {
+	width: min(98vw, 2000px);
+	height: 100dvh;
+	min-height: 410px;
+	display: flex;
+	flex-direction: column;
+	padding-bottom: 4px;
+}
 header,
 h1,
 nav,
@@ -35,14 +43,17 @@ header {
 	gap: 8px;
 	white-space: nowrap;
 }
+main:has(.field) > header {
+	flex: none;
+}
 h1 {
-	font-family: "M PLUS Rounded 1c", "Noto Sans JP", system-ui, sans-serif;
+	font-family: "Hiragino Maru Gothic ProN", "Yu Gothic", "Noto Sans JP", system-ui, sans-serif;
 	font-size: 24px;
 	font-weight: 800;
 	letter-spacing: 0.03em;
 	margin: 0;
 }
-h1 svg {
+h1 :is(svg, img) {
 	width: 36px;
 }
 button,
@@ -63,21 +74,68 @@ section {
 	overflow: hidden;
 	box-shadow: 0 5px #17263722;
 }
-.field {
-	background: #203247;
+main:has(.field) > section {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
 }
+.field {
+	--field-ratio: 2.4;
+	position: relative;
+	background: #203247;
+	aspect-ratio: var(--field-ratio);
+	min-height: 170px;
+	display: grid;
+	place-items: center;
+	container-type: size;
+}
+.turn-chip, .result-card {
+	position: absolute;
+	z-index: 1;
+	left: 50%;
+	transform: translateX(-50%);
+	color: #203247;
+	background: #fffdf3;
+	border-radius: 12px;
+	border: 2px solid #203247;
+	box-shadow: 0 2px 8px #18243355;
+}
+.turn-chip {
+	top: 10px;
+	display: flex;
+	gap: 12px;
+	padding: 5px 12px;
+	pointer-events: none;
+	white-space: nowrap;
+}
+.turn-chip:where(.urgent) span {
+	color: #a21e20;
+}
+.result-card {
+	top: 50%;
+	transform: translate(-50%, -50%);
+	width: min(340px, 92%);
+	padding: 14px 20px;
+}
+.result-card h2 { margin: 0 0 8px; font-size: 20px; }
+.result-card ul, .battle-log ul { list-style: none; padding: 0; margin: 0; }
+.result-card li { display: grid; grid-template-columns: 1fr auto auto; gap: 10px; padding-block: 3px; }
+.battle-log { margin-top: 6px; color: #e8eef6; }
+.battle-log summary { cursor: pointer; }
+.battle-log ul { padding-left: 18px; }
 canvas {
 	display: block;
 	max-width: 100%;
-	width: auto;
+	width: min(100cqw, calc(100cqh * var(--field-ratio)));
 	height: auto;
-	max-height: max(430px, calc(100dvh - 215px));
 	margin: auto;
 	touch-action: none;
-	cursor: crosshair;
+	cursor: default;
 }
 .panel {
+	flex: none;
 	padding: 10px 16px 14px;
+	padding-inline: var(--map-inset, 16px);
 	color: white;
 }
 .summary {
@@ -93,8 +151,23 @@ canvas {
 	padding: 3px 12px;
 	border-radius: 20px;
 }
-.red .summary b {
-	background: #ffa08f;
+.game-help {
+	position: relative;
+	z-index: 2;
+}
+.game-help summary {
+	cursor: pointer;
+}
+.game-help > div {
+	position: absolute;
+	right: 0;
+	top: 100%;
+	width: min(340px, 80vw);
+	padding: 8px 14px;
+	border: 2px solid #203247;
+	border-radius: 10px;
+	background: #fffdf3;
+	white-space: normal;
 }
 .summary-note {
 	flex-shrink: 0;
@@ -126,30 +199,42 @@ canvas {
 }
 .wind-track {
 	position: relative;
-	width: min(16vw, 150px);
+	width: min(13vw, 130px);
 	height: 14px;
 	border-radius: 6px;
-	overflow: hidden;
 	background: #465c75;
 }
 .wind-track::after {
 	content: "";
 	position: absolute;
-	inset-block: 0;
+	inset-block: -3px;
 	left: 50%;
-	width: 1px;
-	background: #d0ddee;
+	width: 2px;
+	transform: translateX(-50%);
+	border-radius: 1px;
+	background: #fff;
+	box-shadow: 0 0 0 1px #203247;
+	z-index: 1;
 }
 .wind-fill {
 	position: absolute;
 	inset-block: 0;
 	background: #a8d8ff;
+	border-radius: inherit;
 }
 .lobby-card {
 	max-width: 540px;
 	margin: 24px auto;
 	padding: 24px;
 	background: #fffdf7;
+}
+.lobby-card.waiting-room {
+	max-width: 620px;
+}
+.lobby-card.room-browser {
+	max-width: 1000px;
+	margin-top: 12px;
+	padding: 18px 20px;
 }
 .lobby-card h2 {
 	margin: 0;
@@ -169,22 +254,106 @@ canvas {
 	display: flex;
 	align-items: center;
 	gap: 12px;
-}
-.lobby-options {
 	flex-wrap: wrap;
+}
+.lobby-controls label { white-space: nowrap; }
+.room-choices {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 12px;
+	min-inline-size: 0;
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+.room-choices legend {
+	padding: 0;
+	margin-bottom: 8px;
+}
+.room-choice {
+	display: grid;
+	align-content: start;
+	gap: 8px;
+	min-width: 0;
+	min-height: 72px;
+	padding: 8px 10px;
+	text-align: left;
+}
+.room-choice[aria-pressed="true"] {
+	border-color: #8b5417;
+	background: #fff0c6;
+	box-shadow: 0 2px #8b5417;
+}
+.room-choice-header {
+	display: grid;
+	grid-template-columns: auto auto 1fr;
+	align-items: center;
+	gap: 8px;
+	white-space: nowrap;
+}
+.room-availability {
+	justify-self: end;
+	color: #2f6254;
+}
+.room-availability:is([data-status="対戦中"], [data-status="満室"]) {
+	color: #8b3c33;
+}
+.room-roster {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 2px 8px;
+	padding-top: 6px;
+	border-top: 1px solid #2032472b;
+	line-height: 1.25;
+	font-weight: 500;
+	overflow-wrap: anywhere;
+}
+.room-entry {
+	display: grid;
+	gap: 14px;
+}
+.room-entry-name {
+	flex-wrap: wrap;
+}
+.room-entry-name:has(input[aria-invalid="true"]) > span {
+	color: #a3292b;
+}
+.room-entry-footer {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding-top: 10px;
+	border-top: 1px solid #2032472b;
+}
+.room-entry-footer button {
+	min-width: 86px;
+}
+:where(.room-entry-footer) button:enabled {
+	background: #ffdc77;
+}
+.waiting-settings {
+	min-inline-size: 0;
+	margin: 0 0 12px;
+	padding: 0;
+	border: 0;
+}
+.waiting-settings legend {
+	padding: 0;
+	margin-bottom: 8px;
 }
 .match-warning {
 	margin: 8px 0 0;
 	color: #ffd363;
 }
-.lobby-controls input {
+:is(.lobby-controls, .room-entry) input {
 	font: inherit;
 	width: min(45vw, 240px);
 	padding: 7px 9px;
 	border: 1px solid #465c75;
 	border-radius: 8px;
 }
-:where(.lobby-controls) button:disabled {
+:where(.lobby-controls, .room-entry-footer) button:disabled {
 	background: #e4e9ef;
 	color: #646d7a;
 }
@@ -199,6 +368,9 @@ canvas {
 }
 .gauge-space {
 	width: min(24vw, 240px);
+}
+.gauge-space.speed-space {
+	width: min(15vw, 150px);
 }
 .gauge strong {
 	min-width: 3ch;
@@ -240,15 +412,18 @@ canvas {
 	justify-content: center;
 	gap: 6px;
 	min-height: 36px;
-	width: 135px;
 	white-space: nowrap;
 	box-shadow: 0 3px #101b27;
 }
 .buttons svg {
 	width: 22px;
+	flex: 0 0 22px;
 }
 kbd {
 	font: inherit;
+	display: inline-grid;
+	place-items: center;
+	min-width: 1.4em;
 	background: #15213619;
 	border-radius: 4px;
 	padding: 2px 5px;
@@ -258,7 +433,7 @@ kbd {
 }
 .buttons button:disabled {
 	background: #9da9b8;
-	color: #485465;
+	color: #303b4a;
 	filter: grayscale(1);
 	cursor: default;
 }
@@ -266,7 +441,6 @@ kbd {
 	color: white;
 	background: #445971;
 	width: auto;
-	margin-left: auto;
 	padding: 4px 18px;
 }
 button:enabled:hover {
@@ -276,6 +450,9 @@ button:enabled:active {
 	transform: translateY(2px);
 }
 @media (max-width: 900px) {
+	.room-choices {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
 	header nav {
 		gap: 5px;
 	}

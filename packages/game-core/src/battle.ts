@@ -7,6 +7,10 @@ import {
 	START_X,
 	WIDTH,
 	columns,
+	ICE,
+	STEEL,
+	materialAt,
+	movingPlatform,
 	solid,
 	landable,
 	landingSites,
@@ -18,6 +22,7 @@ import {
 export * from "./terrain.ts";
 export const STEP = 1 / 120;
 const gravity = 620;
+const supplyDrawSlots = 6;
 export const TARGET_RADIUS = 22;
 export const weapons = [
 	{ name: "通常弾", damage: 25, radius: 1, tip: "標準の砲撃" },
@@ -27,6 +32,8 @@ export const weapons = [
 	{ name: "掘削弾", damage: 15, radius: 2, tip: "広い範囲の地面を削る" },
 ] as const;
 type Body = Point & { vx: number; vy: number };
+export type EliminationReason =
+	"knockout" | "fall" | "forfeit" | "disconnect" | "water" | "inactive";
 export type Tank = Body & {
 	character: Character;
 	hp: number;
@@ -35,11 +42,27 @@ export type Tank = Body & {
 	boost: boolean;
 	team?: Team;
 	minesLeft?: number;
+	slip?: Direction;
+	elimination?: EliminationReason;
 };
 export type Aim = Point & { power: number };
 export type Team = "red" | "blue";
 export type Direction = -1 | 0 | 1;
 export type Flight = Body & { owner: number; weapon: number };
+export type BattleEvent = { id: number } & (
+	| { kind: "shot" }
+	| { kind: "impact"; point: Point; effect: "blast" | "warp" }
+	| {
+			kind: "damage";
+			actor: number;
+			target: number;
+			weapon: number;
+			amount: number;
+			mine: boolean;
+	  }
+	| { kind: "item"; actor: number; item: Item["kind"] }
+	| { kind: "elimination"; target: number; reason: EliminationReason }
+);
 type Mine = Point & { owner: number; armed: boolean };
 type Practice = {
 	target: Point;
@@ -54,10 +77,13 @@ export type Battle = {
 	stage: Stage;
 	rules?: { mode: "sequential" | "simultaneous"; format: "solo" | "team" };
 	round?: number;
+	supplySeat?: number;
 	water?: number;
 	mines?: Mine[];
 	shells?: Flight[];
 	ground: Uint8Array;
+	platformStep?: number;
+	events?: BattleEvent[];
 	tanks: Tank[];
 	active: number;
 	turn: number;
@@ -74,6 +100,25 @@ export type Battle = {
 	notice: string;
 	practice?: Practice;
 };
+
+type EventData<T = BattleEvent> = T extends BattleEvent ? Omit<T, "id"> : never;
+export function addEvent(b: Battle, event: EventData): Battle {
+	const events = b.events ?? [];
+	const isEffect = (kind: BattleEvent["kind"]) =>
+		kind === "shot" || kind === "impact";
+	const matching = events.filter(
+		(entry) => isEffect(entry.kind) === isEffect(event.kind),
+	);
+	const limit = isEffect(event.kind) ? 24 : 12;
+	const oldest = matching.length >= limit ? matching[0]?.id : undefined;
+	return {
+		...b,
+		events: [
+			...events.filter((entry) => entry.id !== oldest),
+			{ ...event, id: (events.at(-1)?.id ?? 0) + 1 },
+		],
+	};
+}
 
 export function createBattle(stage: Stage = "meadow", seed = 1): Battle {
 	const ground = terrain(stage);
@@ -229,10 +274,12 @@ function pick<T>(list: readonly T[], seed: number) {
 	return list[Math.floor(toSample(seed) * list.length)];
 }
 function vacant(b: Battle) {
-	return landingSites(b.ground).filter((p) =>
-		[...b.tanks, ...b.items].every(
-			(q) => Math.hypot(q.x - p.x, q.y - p.y) > 76,
-		),
+	return landingSites(b.ground).filter(
+		(p) =>
+			p.y < (b.water ?? HEIGHT) &&
+			[...b.tanks, ...b.items].every(
+				(q) => Math.hypot(q.x - p.x, q.y - p.y) > 76,
+			),
 	);
 }
 function spawn(b: Battle): Battle {
@@ -246,23 +293,57 @@ function spawn(b: Battle): Battle {
 	if (!site || !kind) return b;
 	return { ...b, seed: random(seed), items: [...b.items, { ...site, kind }] };
 }
+
+function refreshSupplies(b: Battle, newRound: boolean): Battle {
+	if (newRound) {
+		const seed = random(b.seed);
+		const survivors = b.tanks.flatMap((tank, seat) =>
+			isAlive(tank) ? [seat] : [],
+		);
+		// 各生存者に一枠ずつ割り当て、余った枠は補充なしとする。
+		b = {
+			...b,
+			seed,
+			supplySeat: survivors[Math.floor(toSample(seed) * supplyDrawSlots)],
+		};
+	}
+	const seat = b.supplySeat;
+	if (seat === undefined) return b;
+	const tank = b.tanks[seat];
+	if (!tank || !isAlive(tank)) return { ...b, supplySeat: undefined };
+	if (b.rules?.mode !== "simultaneous" && b.active !== seat) return b;
+	return spawn({ ...b, supplySeat: undefined });
+}
 function collect(b: Battle): Battle {
 	for (const item of b.items) {
-		for (const [id, t] of b.tanks.entries()) {
+		const seed = random(b.seed);
+		const candidates = b.tanks.flatMap((t, id) => {
 			if (
-				t.hp <= 0 ||
+				!isAlive(t) ||
 				Math.abs(t.x - item.x) > 32 ||
 				Math.abs(t.y - item.y) > 28
 			)
-				continue;
+				return [];
+			if (item.kind === "回復" && t.hp >= t.maxHp) return [];
+			if (item.kind === "燃料" && t.boost) return [];
+			if (
+				item.kind === "特殊弾" &&
+				![1, 2, 3, 4].some((i) => Number(t.ammo[i]) < 3)
+			)
+				return [];
+			return [{ id, t }];
+		});
+		const chosen = pick(candidates, seed);
+		if (chosen) {
+			const { id, t } = chosen;
 			const tank = { ...t };
-			const seed = random(b.seed);
+			const rewardSeed = random(seed);
 			let notice = "HPが回復しました";
 			switch (item.kind) {
 				case "ワープホール": {
-					const target = pick(vacant(b), seed);
+					const target = pick(vacant(b), rewardSeed);
 					if (!target) continue;
-					Object.assign(tank, target, { vx: 0, vy: 0 });
+					Object.assign(tank, target, { vx: 0, vy: 0, slip: undefined });
 					notice = "ワープホールで移動しました";
 					break;
 				}
@@ -278,7 +359,7 @@ function collect(b: Battle): Battle {
 				case "特殊弾": {
 					const slot = pick(
 						[1, 2, 3, 4].filter((i) => Number(t.ammo[i]) < 3),
-						seed,
+						rewardSeed,
 					);
 					if (!slot) continue;
 					tank.ammo = t.ammo.map((n, i) => (i === slot ? n + 1 : n));
@@ -286,13 +367,16 @@ function collect(b: Battle): Battle {
 					break;
 				}
 			}
-			return {
-				...b,
-				seed,
-				notice,
-				tanks: b.tanks.map((v, i) => (i === id ? tank : v)),
-				items: b.items.filter((v) => v !== item),
-			};
+			return addEvent(
+				{
+					...b,
+					seed: rewardSeed,
+					notice,
+					tanks: b.tanks.map((v, i) => (i === id ? tank : v)),
+					items: b.items.filter((v) => v !== item),
+				},
+				{ kind: "item", actor: id, item: item.kind },
+			);
 		}
 	}
 	return b;
@@ -307,8 +391,45 @@ export function aimFromDrag(start: Point, end: Point): Aim | undefined {
 
 export function airborne(b: Battle) {
 	return b.tanks.some(
-		(t) => isAlive(t) && (t.vy !== 0 || !solid(b.ground, t.x, t.y)),
+		(t) => isAlive(t) && (t.vy !== 0 || !battleSolid(b, t.x, t.y)),
 	);
+}
+
+export function battleSolid(b: Battle, x: number, y: number) {
+	if (solid(b.ground, x, y)) return true;
+	const platform = movingPlatform(b.stage, b.platformStep);
+	return Boolean(
+		platform &&
+			x >= platform.x &&
+			x < platform.x + platform.width &&
+			y >= platform.y &&
+			y < platform.y + platform.height,
+	);
+}
+
+export function onIce(b: Battle, t: Tank) {
+	return t.vy === 0 && materialAt(b.ground, t.x, t.y) === ICE;
+}
+
+function advancePlatform(b: Battle): Battle {
+	const platform = movingPlatform(b.stage, b.platformStep);
+	if (!platform) return b;
+	const platformStep = ((b.platformStep ?? 0) + 1) % 960;
+	const next = movingPlatform(b.stage, platformStep);
+	if (!next) return b;
+	const dx = next.x - platform.x,
+		dy = next.y - platform.y;
+	if (!dx && !dy) return { ...b, platformStep };
+	const tanks = b.tanks.map((t) => {
+		if (!isAlive(t) || t.x < platform.x || t.x >= platform.x + platform.width)
+			return t;
+		if (t.vy === 0 && t.y >= platform.y && t.y < platform.y + 2)
+			return { ...t, x: t.x + dx, y: next.y };
+		if (dy < 0 && t.y >= next.y && t.y < platform.y && t.vy >= 0)
+			return { ...t, y: next.y, vy: 0 };
+		return t;
+	});
+	return { ...b, platformStep, tanks };
 }
 
 export function endMove(b: Battle): Battle {
@@ -376,7 +497,7 @@ function nextTurn(b: Battle): Battle {
 			next.fuel = turnFuel(current.character, current.boost);
 		}
 	}
-	return newRound ? spawn(next) : next;
+	return refreshSupplies(next, newRound);
 }
 
 export function skip(b: Battle): Battle {
@@ -394,28 +515,36 @@ export function fire(b: Battle, aim: Aim): Battle {
 	)
 		return b;
 	const t = b.tanks[b.active];
-	if (!t || !(Number(t.ammo[b.weapon]) > 0)) return b;
+	if (
+		t?.vy !== 0 ||
+		!battleSolid(b, t.x, t.y) ||
+		!(Number(t.ammo[b.weapon]) > 0)
+	)
+		return b;
 	const speed = 910 * aim.power;
 	const origin = { x: t.x, y: t.y - 25 };
-	return {
-		...b,
-		phase: "flight",
-		notice: "",
-		practice: b.practice && {
-			...b.practice,
-			shots: b.practice.shots + 1,
-			last: { origin, aim },
+	return addEvent(
+		{
+			...b,
+			phase: "flight",
+			notice: "",
+			practice: b.practice && {
+				...b.practice,
+				shots: b.practice.shots + 1,
+				last: { origin, aim },
+			},
+			tanks: b.tanks.map((tank, i) =>
+				i !== b.active
+					? tank
+					: {
+							...tank,
+							ammo: tank.ammo.map((n, j) => (j === b.weapon ? n - 1 : n)),
+						},
+			),
+			shell: { ...origin, vx: speed * aim.x, vy: speed * aim.y },
 		},
-		tanks: b.tanks.map((tank, i) =>
-			i !== b.active
-				? tank
-				: {
-						...tank,
-						ammo: tank.ammo.map((n, j) => (j === b.weapon ? n - 1 : n)),
-					},
-		),
-		shell: { ...origin, vx: speed * aim.x, vy: speed * aim.y },
-	};
+		{ kind: "shot" },
+	);
 }
 
 function impact(
@@ -424,7 +553,7 @@ function impact(
 	direct = -1,
 	targetHit = false,
 ): Battle {
-	const result: Battle = {
+	let result: Battle = {
 		...b,
 		phase: "settle",
 		shell: undefined,
@@ -440,9 +569,21 @@ function impact(
 	}
 	if (!hit) return { ...result, notice: "砲弾が場外に出ました" };
 	if (b.weapon === 3) {
-		const x = Math.round(hit.x),
-			y = Math.floor(hit.y / CELL) * CELL;
-		if (!landable(b.ground, x, y) || solid(b.ground, x, y - CELL))
+		result = addEvent(result, { kind: "impact", point: hit, effect: "warp" });
+		const shooter = b.tanks[b.active];
+		if (!shooter || !isAlive(shooter)) return { ...result, notice: "" };
+		const x = Math.round(hit.x);
+		const platform = movingPlatform(b.stage, b.platformStep);
+		const onPlatform =
+			platform &&
+			Math.abs(hit.y - platform.y) < CELL &&
+			x >= platform.x + TANK / 2 &&
+			x <= platform.x + platform.width - TANK / 2;
+		const y = onPlatform ? platform.y : Math.floor(hit.y / CELL) * CELL;
+		if (
+			!onPlatform &&
+			(!landable(b.ground, x, y) || solid(b.ground, x, y - CELL))
+		)
 			return {
 				...result,
 				notice: targetHit
@@ -452,7 +593,9 @@ function impact(
 		return collect({
 			...result,
 			notice: "着弾地点へワープしました",
-			tanks: b.tanks.map((t, i) => (i === b.active ? { ...t, x, y } : t)),
+			tanks: b.tanks.map((t, i) =>
+				i === b.active ? { ...t, x, y, vx: 0, vy: 0, slip: undefined } : t,
+			),
 		});
 	}
 	return {
@@ -472,6 +615,7 @@ function blast(
 	const weapon = weapons[index] ?? weapons[0];
 	const multiplier =
 		!mine && b.tanks[owner]?.character === "strayCat" ? 1.2 : 1;
+	let next = addEvent(b, { kind: "impact", point: hit, effect: "blast" });
 	const tanks = b.tanks.map((t, i) => {
 		if (!isAlive(t)) return t;
 		const dx = t.x - hit.x,
@@ -481,14 +625,24 @@ function blast(
 			weapon.damage * multiplier * (direct === i ? 1 : strength),
 		);
 		const force = index === 2 ? strength : 0;
+		const hp = b.practice ? t.hp : Math.max(0, t.hp - damage);
+		if (hp < t.hp)
+			next = addEvent(next, {
+				kind: "damage",
+				actor: owner,
+				target: i,
+				weapon: index,
+				amount: t.hp - hp,
+				mine,
+			});
 		return {
 			...t,
-			hp: b.practice ? t.hp : Math.max(0, t.hp - damage),
-			vx: t.vx + Math.sign(dx) * 350 * force,
-			vy: t.vy - 280 * force,
+			hp,
+			vx: t.vx + Math.sign(dx) * 210 * force,
+			vy: t.vy - 168 * force,
 		};
 	});
-	const ground = b.ground.slice();
+	let ground = b.ground;
 	const radius = weapon.radius * TANK;
 	for (
 		let y = Math.max(0, Math.ceil((hit.y - radius) / CELL) * CELL);
@@ -498,10 +652,16 @@ function blast(
 		const half = Math.sqrt(radius ** 2 - (y - hit.y) ** 2);
 		const left = Math.max(0, Math.ceil((hit.x - half) / CELL));
 		const right = Math.min(columns, Math.floor((hit.x + half) / CELL) + 1);
-		ground.fill(0, (y / CELL) * columns + left, (y / CELL) * columns + right);
+		const row = (y / CELL) * columns;
+		for (let x = left; x < right; x++) {
+			const cell = row + x;
+			if (!ground[cell] || ground[cell] === STEEL) continue;
+			if (ground === b.ground) ground = ground.slice();
+			ground[cell] = 0;
+		}
 	}
 	return {
-		...b,
+		...next,
 		ground,
 		tanks,
 		items: b.items.filter((p) => solid(ground, p.x, p.y)),
@@ -536,7 +696,7 @@ function applyHazards(b: Battle): Battle {
 		result = {
 			...result,
 			tanks: result.tanks.map((t) =>
-				t.y >= water && t.hp > 0 ? { ...t, hp: 0 } : t,
+				t.y >= water && t.hp > 0 ? { ...t, hp: 0, elimination: "water" } : t,
 			),
 			items: result.items.filter((item) => item.y < water),
 			mines: result.mines?.filter((m) => m.y < water),
@@ -595,7 +755,7 @@ function trace(b: Battle, s: Body, owner: number): Body | Collision {
 		const target = b.practice?.target;
 		if (target && Math.hypot(x - target.x, y - target.y) <= TARGET_RADIUS)
 			return { hit: { x, y }, targetHit: true };
-		const direct = b.tanks.findIndex(
+		const contact = b.tanks.findIndex(
 			(t, id) =>
 				isAlive(t) &&
 				(id !== owner || (vy > 0 && s.vy >= 0 && s.y < t.y - 38)) &&
@@ -603,7 +763,9 @@ function trace(b: Battle, s: Body, owner: number): Body | Collision {
 				y >= t.y - 38 &&
 				y <= t.y,
 		);
-		if (solid(b.ground, x, y) || direct >= 0) return { hit: { x, y }, direct };
+		const tank = b.tanks[contact];
+		if (battleSolid(b, x, y) || tank)
+			return { hit: { x, y }, direct: tank && y <= tank.y - 14 ? contact : -1 };
 	}
 	return { x: s.x + vx * STEP, y: s.y + vy * STEP, vx, vy };
 }
@@ -625,7 +787,7 @@ export function fireVolley(
 	let tanks = b.tanks;
 	for (const [owner, shot] of shots.entries()) {
 		const tank = tanks[owner];
-		if (!shot || !tank || !isAlive(tank) || !solid(b.ground, tank.x, tank.y))
+		if (!shot || !tank || !isAlive(tank) || !battleSolid(b, tank.x, tank.y))
 			continue;
 		const fired = fire(
 			{ ...b, tanks, active: owner, phase: "aim", weapon: shot.weapon },
@@ -636,7 +798,7 @@ export function fireVolley(
 		tanks = fired.tanks;
 	}
 	return {
-		...b,
+		...(shells.length ? addEvent(b, { kind: "shot" }) : b),
 		tanks,
 		shells,
 		phase: shells.length ? "flight" : "settle",
@@ -675,7 +837,7 @@ function flyVolley(b: Battle): Battle {
 		const struck =
 			tank &&
 			Math.abs(tank.x - hit.x) <= TANK / 2 &&
-			tank.y >= hit.y &&
+			tank.y - 14 >= hit.y &&
 			tank.y - 38 <= hit.y;
 		next = {
 			...blast(next, hit, shell.weapon, shell.owner, struck ? direct : -1),
@@ -700,55 +862,74 @@ export function moveGroup(
 	const travel = b.tanks.map((_, i) => spent[i] ?? 0);
 	const tanks = b.tanks.map((tank, id) => {
 		if (!isAlive(tank)) return tank;
-		let { x, y, vy, vx } = tank;
+		let { x, y, vy, vx, slip } = tank;
 		const direction = directions[id] ?? 0;
 		const used = travel[id] ?? 0;
 		const maxTravel = TANK * movementRange(budgets[id] ?? 0);
 		if (vy < 0) {
 			const ny = y + vy * STEP;
-			if (solid(b.ground, x, ny - 38)) vy = 0;
+			if (battleSolid(b, x, ny - 38)) vy = 0;
 			else y = ny;
 		}
 		if (vx) {
-			const nx = Math.max(TANK / 2, Math.min(WIDTH - TANK / 2, x + vx * STEP));
-			if (!solid(b.ground, nx, y - 2)) x = nx;
+			const nx = x + vx * STEP;
+			if (!battleSolid(b, nx, y - 2)) x = nx;
 			else vx = 0;
 		}
-		if (direction && solid(b.ground, x, y)) {
+		if (vy === 0 && battleSolid(b, x, y)) {
+			const sliding = materialAt(b.ground, x, y) === ICE;
+			const heading = sliding ? slip || direction || 1 : direction;
 			const dx =
-				direction * Math.min(120 * STEP, Math.max(0, maxTravel - used));
+				heading *
+				(sliding
+					? 160 * STEP
+					: Math.min(120 * STEP, Math.max(0, maxTravel - used)));
 			const nx = x + dx;
-			if (dx && nx >= TANK / 2 && nx <= WIDTH - TANK / 2) {
+			if (dx) {
 				// 格子の段差を含め、前方8pxの高低差で登坂を判定する。
-				const ahead = nx + direction * 8;
-				if (!solid(b.ground, ahead, y - 6) && !solid(b.ground, nx, y - 4)) {
-					if (solid(b.ground, nx, y - 1)) y -= CELL;
-					if (!solid(b.ground, nx, y) && solid(b.ground, nx, y + CELL))
-						y += CELL;
+				const ahead = nx + heading * 8;
+				if (!battleSolid(b, ahead, y - 6) && !battleSolid(b, nx, y - 4)) {
+					if (battleSolid(b, nx, y - 1)) y -= CELL;
+					if (!battleSolid(b, nx, y) && battleSolid(b, nx, y + CELL)) y += CELL;
 					x = nx;
-					travel[id] = used + Math.abs(dx);
-				}
+					if (!sliding) travel[id] = used + Math.abs(dx);
+					slip = materialAt(b.ground, x, y) === ICE ? heading : undefined;
+				} else slip = undefined;
 			}
 		}
-		if (vy < 0 || !solid(b.ground, x, y)) {
+		if (vy < 0 || !battleSolid(b, x, y)) {
 			const rising = vy < 0;
 			vy += gravity * STEP;
 			if (rising) return { ...tank, x, y, vx, vy };
 			const end = y + vy * STEP;
-			while (y < end && y < HEIGHT && !solid(b.ground, x, y))
+			while (y < end && y < HEIGHT && !battleSolid(b, x, y))
 				y = Math.min(end, Math.floor(y) + 1);
 		}
-		if (solid(b.ground, x, y)) vy = 0;
-		return { ...tank, x, y, vy, vx: vy === 0 ? 0 : vx };
+		if (battleSolid(b, x, y)) vy = 0;
+		return { ...tank, x, y, vy, vx: vy === 0 ? 0 : vx, slip };
 	});
 	const moved = { ...b, tanks };
 	return { battle: interact ? collect(applyHazards(moved)) : moved, travel };
 }
 
 export function tick(b: Battle, direction: Direction = 0): Battle {
-	if (b.phase === "flight") return b.shells ? flyVolley(b) : fly(b);
-	if (b.phase === "out" || b.phase === "aim") return b;
-	if (!direction && b.phase === "move" && !airborne(b)) return b;
+	if (b.phase === "flight") {
+		const moved = advancePlatform(b);
+		if (moved.shells) return flyVolley(moved);
+		return fly(
+			airborne(moved) || moved.tanks.some((t) => isAlive(t) && onIce(moved, t))
+				? moveGroup(moved, [], [], []).battle
+				: moved,
+		);
+	}
+	if (b.phase === "out") return b;
+	if (
+		(b.phase === "aim" || (b.phase === "move" && !direction)) &&
+		!airborne(b) &&
+		!b.tanks.some((t) => isAlive(t) && onIce(b, t))
+	)
+		return b;
+	if (b.phase === "settle") b = advancePlatform(b);
 	const directions: Direction[] = [],
 		spent: number[] = [],
 		budgets: number[] = [];
@@ -757,7 +938,7 @@ export function tick(b: Battle, direction: Direction = 0): Battle {
 	budgets[b.active] = b.fuel;
 	const { battle, travel } = moveGroup(b, directions, spent, budgets);
 	const updated = { ...battle, travel: travel[b.active] ?? b.travel };
-	if (battleEnded(updated) && (!b.rules || !airborne(updated)))
+	if (b.phase !== "settle" && battleEnded(updated) && !airborne(updated))
 		return { ...updated, phase: "out" };
 	if (b.phase !== "settle") return updated;
 	updated.delay = Math.max(0, b.delay - STEP);

@@ -4,13 +4,122 @@ import {
 	createBattle,
 	cancelAim,
 	chooseWeapon,
+	CELL,
+	columns,
 	endMove,
 	fire,
+	HEIGHT,
+	ICE,
+	materialAt,
+	movingPlatform,
 	solid,
+	STEEL,
 	skip,
 	tick,
 	type Battle,
 } from "../src/index.js";
+
+function flatBattle() {
+	const b = createBattle();
+	b.ground = new Uint8Array(b.ground.length);
+	b.ground.fill(1, (400 / CELL) * columns);
+	b.wind = 0;
+	return b;
+}
+
+it("履帯への命中は車体への直撃より低い爆風ダメージになる", () => {
+	const b = flatBattle();
+	const shootAt = (y: number) =>
+		tick({
+			...b,
+			phase: "flight",
+			shell: { x: 1260, y, vx: 900, vy: 0 },
+		}).tanks[1]?.hp ?? 0;
+	expect(shootAt(380)).toBe(75);
+	expect(shootAt(393)).toBeGreaterThan(75);
+	expect(shootAt(393)).toBeLessThan(100);
+});
+
+it("場外へ落ちた射手を飛行中のワープ弾で復活させない", () => {
+	const b = createBattle("warp");
+	const player = b.tanks[0];
+	if (!player) throw new Error("戦車がありません");
+	b.tanks[0] = { ...player, y: HEIGHT };
+	const after = tick({
+		...b,
+		phase: "flight",
+		shells: [{ x: 1284, y: 511, vx: 0, vy: 200, owner: 0, weapon: 3 }],
+	});
+	expect(after.tanks[0]?.y).toBe(HEIGHT);
+	expect(after.events?.some((event) => event.kind === "impact")).toBe(true);
+});
+
+it("見えない壁で止まらず、自分の移動でマップ端から落ちる", () => {
+	let b = flatBattle();
+	const player = b.tanks[0];
+	if (!player) throw new Error("戦車がありません");
+	b.tanks[0] = { ...player, x: 2, y: 400 };
+	for (let i = 0; i < 5; i++) b = tick(b, -1);
+	expect(b.tanks[0]?.x).toBeLessThan(0);
+	expect(airborne(b)).toBe(true);
+	for (let i = 0; i < 190; i++) b = tick(b);
+	expect(b.phase).toBe("out");
+	expect(b.tanks[0]?.y).toBeGreaterThanOrEqual(HEIGHT);
+});
+
+it.each([20, 480])(
+	"新しい爆風で押された戦車は平地または端へ移動する（x=%s）",
+	(x) => {
+		let b = flatBattle();
+		const target = b.tanks[1];
+		if (!target) throw new Error("戦車がありません");
+		b.tanks[1] = { ...target, x };
+		b = tick({
+			...b,
+			phase: "flight",
+			weapon: 2,
+			shell: { x: x + 26, y: 380, vx: -900, vy: 0 },
+		});
+		expect(b.phase).toBe("settle");
+		for (let i = 0; i < (x === 20 ? 250 : 125); i++) b = tick(b);
+		const pushed = b.tanks[1];
+		if (!pushed) throw new Error("戦車がありません");
+		if (x === 20) {
+			expect(pushed.x).toBeLessThan(0);
+			expect(pushed.y).toBeGreaterThanOrEqual(HEIGHT);
+		} else {
+			expect(x - pushed.x).toBeGreaterThan(58);
+			expect(x - pushed.x).toBeLessThan(73);
+		}
+	},
+);
+
+it("水面より上にワープ先がないときはワープホールが残る", () => {
+	const b = flatBattle();
+	const player = b.tanks[0];
+	if (!player) throw new Error("戦車がありません");
+	b.tanks[0] = { ...player, x: 500, y: 200 };
+	b.water = 300;
+	b.items = [{ x: 500, y: 200, kind: "ワープホール" }];
+	const after = tick(b);
+	expect(after.tanks[0]?.y).toBeLessThan(300);
+	expect(after.items).toEqual(b.items);
+});
+
+it("敵のHPが0になっても最後の戦車の落下を待つ", () => {
+	let b = flatBattle();
+	b.ground.fill(0);
+	b.tanks = b.tanks.map((t, i) => ({
+		...t,
+		hp: i === 0 ? 100 : 0,
+		y: HEIGHT - 8,
+	}));
+	b = tick({ ...b, phase: "settle", delay: 0 });
+	expect(b.phase).toBe("settle");
+	for (let i = 0; i < 24; i++) b = tick(b);
+	expect(b.phase).toBe("out");
+	expect(b.tanks[0]?.y).toBeGreaterThanOrEqual(HEIGHT);
+});
 
 function land(b: Battle, x: number, y: number) {
 	return tick({
@@ -19,6 +128,46 @@ function land(b: Battle, x: number, y: number) {
 		shell: { x, y: y - 1, vx: 0, vy: 180 },
 	});
 }
+it("鉄壁には着弾しても壁を削らない", () => {
+	const b = createBattle();
+	const hit = land(b, 1554, 344);
+	expect(hit.phase).toBe("settle");
+	expect(materialAt(hit.ground, 1554, 344)).toBe(STEEL);
+});
+
+it("氷の上では燃料がない状態でも滑り、逆入力で止まれない", () => {
+	const b = createBattle("warp");
+	const player = b.tanks[0];
+	if (!player) throw new Error("戦車がありません");
+	b.tanks[0] = { ...player, x: 2100, y: 516, slip: 1 };
+	b.fuel = 0;
+	expect(materialAt(b.ground, 2100, 516)).toBe(ICE);
+	const after = tick(b, -1);
+	expect(after.tanks[0]?.x).toBeGreaterThan(2100);
+	expect(after.travel).toBe(0);
+});
+
+it.each(["sky", "warp"] as const)(
+	"%s の可動足場は着弾後に戦車を運ぶ",
+	(stage) => {
+		const b = createBattle(stage);
+		const platform = movingPlatform(stage);
+		const player = b.tanks[0];
+		if (!platform || !player) throw new Error("足場か戦車がありません");
+		b.tanks[0] = { ...player, x: platform.x + 40, y: platform.y };
+		expect(airborne(b)).toBe(false);
+		const first = tick({ ...b, phase: "settle", delay: 0.85 });
+		const after = tick(first);
+		const next = movingPlatform(stage, after.platformStep);
+		expect(next).not.toEqual(platform);
+		expect(after.tanks[0]).toMatchObject({
+			x: (next?.x ?? 0) + 40,
+			y: next?.y,
+			vy: 0,
+		});
+		expect(after.ground).toBe(b.ground);
+	},
+);
 it("照準の取消後は残り燃料で移動を続ける", () => {
 	const b = tick(createBattle(), 1);
 	expect(tick(cancelAim(endMove(b)), 1).travel).toBe(2);

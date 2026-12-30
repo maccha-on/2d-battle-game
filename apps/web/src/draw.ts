@@ -1,10 +1,17 @@
 import {
 	CELL,
+	columns,
 	HEIGHT,
+	ICE,
+	SOIL,
+	STEEL,
 	WIDTH,
 	TANK,
 	TARGET_RADIUS,
+	materialAt,
+	movingPlatform,
 	solid,
+	terrain,
 	type Aim,
 	type Battle,
 	type Point,
@@ -14,7 +21,21 @@ import {
 
 type Ctx = CanvasRenderingContext2D;
 const ink = "#203247";
-export const colors = ["#087bb6", "#d84d41"];
+const colors = [
+	"#087bb6",
+	"#d84d41",
+	"#8b59b1",
+	"#228259",
+	"#d1731d",
+	"#ae4077",
+];
+export function playerColor(t: Pick<Tank, "team"> | undefined, id: number) {
+	return t?.team === "red"
+		? "#d84d41"
+		: t?.team === "blue"
+			? "#087bb6"
+			: (colors[id % colors.length] ?? ink);
+}
 function dot(c: Ctx, x: number, y: number, r: number, color: string) {
 	c.beginPath();
 	c.arc(x, y, r, 0, Math.PI * 2);
@@ -51,7 +72,7 @@ function path(c: Ctx, d: string, color: string, line = 0) {
 		c.stroke(p);
 	}
 }
-function landscape(c: Ctx, b: Battle) {
+function landscape(c: Ctx, b: Battle, original: Uint8Array) {
 	const { ground, stage } = b;
 	const night = stage === "warp",
 		sunset = stage === "sky";
@@ -138,9 +159,9 @@ function landscape(c: Ctx, b: Battle) {
 		}
 		for (const x of [220, 980]) {
 			c.save();
-			c.translate(x, 312);
-			path(c, "M-18 68L-11 0H11L18 68Z", "#ffedc5", 2);
-			path(c, "M-19 0L0 -21L19 0Z", "#d87552", 2);
+			c.translate(x, 218);
+			path(c, "M-18 68L-11 0H11L18 68Z", "#ffedc5", 1);
+			path(c, "M-19 0L0 -21L19 0Z", "#e7a685", 1);
 			c.rotate(0.38);
 			for (let i = 0; i < 4; i++) {
 				path(c, "M0 0L-4 -46L8 -48L5 -17Z", "#fffdf0", 1.5);
@@ -173,46 +194,66 @@ function landscape(c: Ctx, b: Battle) {
 	for (let x = 0; x < WIDTH; x += CELL) {
 		let depth = 0;
 		for (let y = 0; y < HEIGHT; y += CELL) {
-			if (!solid(ground, x, y)) {
+			const cell = (y / CELL) * columns + x / CELL;
+			if (!original[cell]) {
 				depth = 0;
 				continue;
 			}
+			const layer = depth;
+			depth += CELL;
+			const material = ground[cell];
+			if (!material) continue;
+			if (material === STEEL || material === ICE) {
+				c.fillStyle =
+					material === STEEL
+						? layer < 4
+							? "#e1e8ec"
+							: (x + y) % 22 < 4
+								? "#a4b1c6"
+								: "#697890"
+						: layer < 4
+							? "#ecfdff"
+							: (x + y) % 28 < 6
+								? "#d7faff"
+								: "#75cce9";
+				c.fillRect(x, y, CELL, CELL);
+				continue;
+			}
 			c.fillStyle =
-				depth < 2
+				layer < 2
 					? "#284a42"
-					: depth < 6
+					: layer < 6
 						? "#d6f57e"
-						: depth < 14
+						: layer < 14
 							? "#8bce4c"
-							: depth < 20 + 4 * Math.sin(x * 0.16)
+							: layer < 20 + 4 * Math.sin(x * 0.16)
 								? "#47934b"
-								: depth < 26
+								: layer < 26
 									? "#733e34"
-									: depth < 65 + 7 * Math.cos(x * 0.05)
+									: layer < 65 + 7 * Math.cos(x * 0.05)
 										? "#bc7046"
 										: "#975338";
 			if (night)
 				c.fillStyle =
-					depth < 6
+					layer < 6
 						? "#a2fcff"
-						: depth < 14
+						: layer < 14
 							? "#5388ce"
-							: depth < 25
+							: layer < 25
 								? "#344381"
-								: depth < 45
+								: layer < 45
 									? "#58549e"
 									: "#383763";
 			if (sunset)
 				c.fillStyle =
-					depth < 6
+					layer < 6
 						? "#fff1a3"
-						: depth < 16
+						: layer < 16
 							? "#ffbd5f"
-							: depth < 25
+							: layer < 25
 								? "#ad4a58"
 								: "#865066";
 			c.fillRect(x, y, CELL, CELL);
-			depth += CELL;
 		}
 	}
 	for (let i = 0; i < 300; i++) {
@@ -236,7 +277,12 @@ function landscape(c: Ctx, b: Battle) {
 	for (let x = 8; x < WIDTH; x += 23) {
 		let y = 0;
 		while (y < HEIGHT && !solid(ground, x, y)) y += CELL;
-		if (y < HEIGHT && solid(ground, x + 6, y + 6)) {
+		if (
+			y < HEIGHT &&
+			materialAt(ground, x, y) === SOIL &&
+			!solid(original, x, y - CELL) &&
+			materialAt(ground, x + 6, y + 6) === SOIL
+		) {
 			path(
 				c,
 				`M${x} ${y} l-4 -7 l6 4 l2 -8 l3 11Z`,
@@ -247,20 +293,23 @@ function landscape(c: Ctx, b: Battle) {
 	}
 }
 
-function tank(c: Ctx, t: Tank, id: number, active: boolean, aim?: Aim) {
+function tank(
+	c: Ctx,
+	t: Tank,
+	id: number,
+	active: boolean,
+	own: boolean,
+	aim?: Aim,
+) {
 	c.save();
 	c.translate(t.x, t.y);
 	c.scale(TANK / 46, TANK / 46);
-	const color =
-		t.team === "red"
-			? "#d84d41"
-			: t.team === "blue"
-				? "#087bb6"
-				: (colors[id % colors.length] ?? ink);
-	const light = color === "#d84d41" ? "#ff8671" : "#5dd5fa";
+	const color = playerColor(t, id);
+	const light = `color-mix(in srgb, ${color}, white 38%)`;
 	if (active) {
 		path(c, "M-10 -85 H10 L0 -74Z", "#ffce43", 2.5);
 	}
+	if (own) path(c, "M-7 -96 L0 -103 L7 -96 L0 -89Z", "#fff", 2);
 	box(c, -23, -15, 46, 15, 8, ink);
 	for (const x of [-15, -5, 5, 15]) dot(c, x, -7, 4, "#adbfca");
 	box(c, -23, -24, 46, 12, 6, color, 3);
@@ -301,43 +350,58 @@ function playerLabels(
 	scale: number,
 	names: readonly string[],
 ) {
-	const labels = b.tanks.flatMap((t, id) =>
-		!isAlive(t)
-			? []
-			: [
-					{
-						id,
-						hp: t.hp,
-						maxHp: t.maxHp,
-						x: Math.max(60, Math.min(WIDTH * scale - 60, t.x * scale)),
-						y: Math.min(HEIGHT * scale - 24, t.y * scale + 5),
-					},
-				],
-	);
-	const [first, second] = labels;
-	if (
-		first &&
-		second &&
-		Math.abs(first.x - second.x) < 120 &&
-		Math.abs(first.y - second.y) < 30
-	) {
-		const left = Math.min(Math.max(first.x - 60, 60), WIDTH * scale - 180);
-		first.x = left;
-		second.x = left + 120;
-	}
 	c.save();
 	c.scale(1 / scale, 1 / scale);
 	c.font = '700 12px "Noto Sans JP", system-ui, sans-serif';
 	c.textAlign = "center";
 	c.textBaseline = "top";
-	for (const { id, x, y, hp, maxHp } of labels) {
+	const maxNameWidth = 96;
+	const labels = b.tanks.flatMap((t, id) => {
+		if (!isAlive(t)) return [];
+		const prefix = t.team === "red" ? "赤 " : t.team === "blue" ? "青 " : "";
+		const name = prefix + (names[id] ?? "");
+		const halfWidth =
+			Math.max(56, Math.min(maxNameWidth, c.measureText(name).width)) / 2 + 4;
+		return [
+			{
+				name,
+				hp: t.hp,
+				maxHp: t.maxHp,
+				halfWidth,
+				x: Math.max(
+					halfWidth,
+					Math.min(WIDTH * scale - halfWidth, t.x * scale),
+				),
+				y: Math.min(HEIGHT * scale - 24, t.y * scale + 5),
+			},
+		];
+	});
+	labels.sort((a, b) => a.y - b.y);
+	for (const [index, label] of labels.entries()) {
+		const prior = labels.slice(0, index);
+		const conflicts = (y: number) =>
+			prior.some(
+				(other) =>
+					Math.abs(other.x - label.x) < other.halfWidth + label.halfWidth &&
+					Math.abs(other.y - y) < 24,
+			);
+		if (!conflicts(label.y)) continue;
+		for (let offset = 25; offset <= 25 * labels.length; offset += 25) {
+			const free = [label.y + offset, label.y - offset].find(
+				(y) => y >= 0 && y <= HEIGHT * scale - 24 && !conflicts(y),
+			);
+			if (free !== undefined) {
+				label.y = free;
+				break;
+			}
+		}
+	}
+	for (const { name, x, y, hp, maxHp } of labels) {
 		c.lineWidth = 3;
 		c.strokeStyle = ink;
-		const team = b.tanks[id]?.team;
-		const name = `${team === "red" ? "赤 " : team === "blue" ? "青 " : ""}${names[id] ?? ""}`;
-		c.strokeText(name, x, y, 116);
+		c.strokeText(name, x, y, maxNameWidth);
 		c.fillStyle = "white";
-		c.fillText(name, x, y, 116);
+		c.fillText(name, x, y, maxNameWidth);
 		box(c, x - 28, y + 15, 56, 6, 3, ink, 1);
 		for (let amount = 25; amount < maxHp; amount += 25) {
 			c.fillStyle = "#8295a9";
@@ -359,7 +423,11 @@ function playerLabels(
 	c.restore();
 }
 
-export function renderer(canvas: HTMLCanvasElement, names: readonly string[]) {
+export function renderer(
+	canvas: HTMLCanvasElement,
+	names: readonly string[],
+	seat?: number,
+) {
 	const c = canvas.getContext("2d");
 	if (!c) throw new Error("Canvasを初期化できません");
 	c.scale(canvas.width / WIDTH, canvas.height / HEIGHT);
@@ -371,12 +439,42 @@ export function renderer(canvas: HTMLCanvasElement, names: readonly string[]) {
 	if (!g) throw new Error("Canvasを初期化できません");
 	g.scale(bg.width / WIDTH, bg.height / HEIGHT);
 	let last: Uint8Array | undefined;
+	let originalStage: Battle["stage"] | undefined;
+	let original: Uint8Array;
+	const impactTimes = new Map<number, number>();
+	let previousId = 0;
 	return (b: Battle, aim?: Aim, trail: Point[] = []) => {
+		if (originalStage !== b.stage) {
+			original = terrain(b.stage);
+			originalStage = b.stage;
+			last = undefined;
+		}
 		if (last !== b.ground) {
-			landscape(g, b);
+			landscape(g, b, original);
 			last = b.ground;
 		}
 		c.drawImage(bg, 0, 0, WIDTH, HEIGHT);
+		if (b.stage === "meadow") {
+			c.save();
+			c.strokeStyle = "#ffc660";
+			c.lineWidth = 4;
+			c.setLineDash([12, 10]);
+			c.beginPath();
+			for (const edge of [3, WIDTH - 3]) {
+				c.moveTo(edge, 320);
+				c.lineTo(edge, HEIGHT);
+			}
+			c.stroke();
+			c.restore();
+		}
+		const platform = movingPlatform(b.stage, b.platformStep);
+		if (platform) {
+			const { x, y, width, height } = platform;
+			box(c, x, y, width, height, 3, "#697890", 2);
+			box(c, x + 2, y + 1, width - 4, 4, 1, "#e1e8ec");
+			for (let offset = 12; offset < width - 5; offset += 24)
+				dot(c, x + offset, y + 11, 2.5, "#dae4ec");
+		}
 		if (b.water !== undefined) {
 			c.fillStyle = "#2871b98c";
 			c.fillRect(0, b.water, WIDTH, HEIGHT - b.water);
@@ -411,7 +509,7 @@ export function renderer(canvas: HTMLCanvasElement, names: readonly string[]) {
 				c.lineTo(origin.x + aim.x * 74, origin.y + aim.y * 74);
 				c.stroke();
 				if (impact) {
-					c.strokeStyle = "#fff4d9";
+					c.strokeStyle = ink;
 					c.beginPath();
 					c.arc(impact.x, impact.y, 13, 0, 2 * Math.PI);
 					c.stroke();
@@ -464,7 +562,14 @@ export function renderer(canvas: HTMLCanvasElement, names: readonly string[]) {
 		}
 		b.tanks.forEach((t, id) => {
 			if (isAlive(t))
-				tank(c, t, id, id === b.active, id === b.active ? aim : undefined);
+				tank(
+					c,
+					t,
+					id,
+					id === b.active && b.rules?.mode !== "simultaneous",
+					id === seat,
+					id === b.active ? aim : undefined,
+				);
 		});
 		trail.forEach((p, i) => {
 			dot(c, p.x, p.y, 1 + (3 * i) / trail.length, "#ffffffbb");
@@ -473,29 +578,42 @@ export function renderer(canvas: HTMLCanvasElement, names: readonly string[]) {
 			dot(c, shell.x, shell.y, 7, ink);
 			dot(c, shell.x - 2, shell.y - 2, 3, "#ffe089");
 		}
-		if (b.hit && b.weapon === 3 && b.delay > 0.32) {
-			c.strokeStyle = "#be78ff";
-			c.lineWidth = 7;
-			c.beginPath();
-			c.arc(b.hit.x, b.hit.y, 75 * (1 - b.delay), 0, 2 * Math.PI);
-			c.stroke();
-		}
-		if (b.hit && b.weapon !== 3 && b.delay > 0.32) {
+		const now = performance.now();
+		const latestId = b.events?.at(-1)?.id ?? 0;
+		if (latestId < previousId) impactTimes.clear();
+		for (const event of b.events ?? []) {
+			if (event.kind !== "impact") continue;
+			if (event.id > previousId || !impactTimes.has(event.id))
+				impactTimes.set(event.id, now);
+			const progress = (now - (impactTimes.get(event.id) ?? now)) / 530;
+			if (progress >= 1) continue;
+			const { x, y } = event.point;
 			c.save();
-			c.translate(b.hit.x, b.hit.y);
-			c.globalAlpha = (b.delay - 0.32) / 0.53;
-			const size = 1.75 - c.globalAlpha;
-			c.scale(size, size);
-			path(
-				c,
-				"M-53 0 L-26 -14 L-39 -47 L-8 -27 L8 -64 L17 -29 L52 -44 L36 -10 L63 9 L31 14 L27 42 L6 25 L-19 45 L-20 18Z",
-				"#ff932d",
-				3,
-			);
-			dot(c, 0, 0, 26, "#ffe333");
-			dot(c, 0, 0, 16, "#fff");
+			c.globalAlpha = 1 - progress;
+			if (event.effect === "warp") {
+				c.strokeStyle = "#be78ff";
+				c.lineWidth = 7;
+				c.beginPath();
+				c.arc(x, y, 14 + 48 * progress, 0, 2 * Math.PI);
+				c.stroke();
+			} else {
+				c.translate(x, y);
+				const size = 0.75 + progress;
+				c.scale(size, size);
+				path(
+					c,
+					"M-53 0 L-26 -14 L-39 -47 L-8 -27 L8 -64 L17 -29 L52 -44 L36 -10 L63 9 L31 14 L27 42 L6 25 L-19 45 L-20 18Z",
+					"#ff932d",
+					3,
+				);
+				dot(c, 0, 0, 26, "#ffe333");
+				dot(c, 0, 0, 16, "#fff");
+			}
 			c.restore();
 		}
+		previousId = latestId;
+		for (const id of impactTimes.keys())
+			if (!b.events?.some((event) => event.id === id)) impactTimes.delete(id);
 		playerLabels(c, b, canvas.clientWidth / WIDTH || 1, names);
 	};
 }
