@@ -22,6 +22,7 @@ import {
 export * from "./terrain.ts";
 export const STEP = 1 / 120;
 const gravity = 620;
+const supplyDrawSlots = 6;
 export const TARGET_RADIUS = 22;
 export const weapons = [
 	{ name: "通常弾", damage: 25, radius: 1, tip: "標準の砲撃" },
@@ -76,6 +77,7 @@ export type Battle = {
 	stage: Stage;
 	rules?: { mode: "sequential" | "simultaneous"; format: "solo" | "team" };
 	round?: number;
+	supplySeat?: number;
 	water?: number;
 	mines?: Mine[];
 	shells?: Flight[];
@@ -291,6 +293,27 @@ function spawn(b: Battle): Battle {
 	if (!site || !kind) return b;
 	return { ...b, seed: random(seed), items: [...b.items, { ...site, kind }] };
 }
+
+function refreshSupplies(b: Battle, newRound: boolean): Battle {
+	if (newRound) {
+		const seed = random(b.seed);
+		const survivors = b.tanks.flatMap((tank, seat) =>
+			isAlive(tank) ? [seat] : [],
+		);
+		// 各生存者に一枠ずつ割り当て、余った枠は補充なしとする。
+		b = {
+			...b,
+			seed,
+			supplySeat: survivors[Math.floor(toSample(seed) * supplyDrawSlots)],
+		};
+	}
+	const seat = b.supplySeat;
+	if (seat === undefined) return b;
+	const tank = b.tanks[seat];
+	if (!tank || !isAlive(tank)) return { ...b, supplySeat: undefined };
+	if (b.rules?.mode !== "simultaneous" && b.active !== seat) return b;
+	return spawn({ ...b, supplySeat: undefined });
+}
 function collect(b: Battle): Battle {
 	for (const item of b.items) {
 		const seed = random(b.seed);
@@ -474,7 +497,7 @@ function nextTurn(b: Battle): Battle {
 			next.fuel = turnFuel(current.character, current.boost);
 		}
 	}
-	return newRound ? spawn(next) : next;
+	return refreshSupplies(next, newRound);
 }
 
 export function skip(b: Battle): Battle {

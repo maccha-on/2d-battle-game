@@ -58,7 +58,7 @@ export type Result = {
 export type BattleFrame = {
 	match: number;
 	players: Player[];
-	state: Omit<Battle, "ground" | "seed" | "tanks" | "mines"> & {
+	state: Omit<Battle, "ground" | "seed" | "tanks" | "mines" | "supplySeat"> & {
 		tanks: (Omit<Battle["tanks"][number], "ammo"> & {
 			ammo: (number | null)[];
 		})[];
