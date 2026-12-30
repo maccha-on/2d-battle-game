@@ -15,6 +15,13 @@ import type {
 	RoomView,
 	ServerEvents,
 } from "@game-2d-tank/game-core";
+const animalIcons = { cat: "🐱", dog: "🐶", fox: "🦊", strayCat: "🐈" };
+const animalTraits = {
+	cat: "毎ターン燃料が20多くなります",
+	dog: "掘削弾を1発持って始めます",
+	fox: "地雷を2個持って始めます",
+	strayCat: "HPと攻撃力が20%高く、毎ターンの燃料が40少なくなります",
+};
 
 export type MatchConnection = {
 	socket: Socket<ServerEvents, ClientEvents>;
@@ -137,8 +144,18 @@ export function OnlineLobby({
 		);
 	}
 
-	function manage(event: "start" | "leave" | "forfeit") {
+	function manage(event: "start" | "leave" | "forfeit" | "waiting") {
 		if (!socket.connected || pending) return;
+		if (
+			room?.phase === "playing" &&
+			(event === "forfeit" || event === "leave") &&
+			!window.confirm(
+				event === "forfeit"
+					? "この試合をギブアップしますか？"
+					: "対戦中の部屋から退室しますか？",
+			)
+		)
+			return;
 		setPending(true);
 		socket.timeout(5000).emit(event, (error, response) => {
 			complete(error, response);
@@ -166,18 +183,39 @@ export function OnlineLobby({
 	const chosen = rooms.find((option) => option.id === selectedRoom);
 	const blocked =
 		chosen?.phase === "playing" || (chosen?.players.length ?? 0) >= 6;
+	const blockedReason =
+		chosen?.phase === "playing" ? "対戦中です" : blocked ? "満室です" : "";
+	const animal =
+		room?.players.find((p) => p.id === socket.id)?.character ?? "cat";
 	if (live && room && room.phase !== "waiting") {
 		return renderMatch(
 			live,
 			<>
 				{room.phase === "result" && (
-					<button
-						type="button"
-						disabled={!host || !ready}
-						onClick={() => manage("start")}
-					>
-						再戦
-					</button>
+					<>
+						<button
+							type="button"
+							disabled={!host || !ready}
+							onClick={() => manage("start")}
+						>
+							再戦
+						</button>
+						{host && (
+							<button
+								type="button"
+								disabled={pending}
+								onClick={() => manage("waiting")}
+							>
+								待機室へ戻る
+							</button>
+						)}
+						{host &&
+							room.players.length >= 2 &&
+							room.settings.format === "team" &&
+							room.players.length % 2 !== 0 && (
+								<span role="status">チーム戦は偶数人数で開始できます。</span>
+							)}
+					</>
 				)}
 				{room.phase === "playing" && (
 					<button
@@ -203,7 +241,10 @@ export function OnlineLobby({
 	return (
 		<main className="online-lobby">
 			<header>
-				<h1>オンライン対戦</h1>
+				<h1>
+					<img src="/cat-mark.svg" alt="" />
+					オンライン対戦
+				</h1>
 				<button type="button" onClick={back}>
 					ゲーム画面へ戻る
 				</button>
@@ -226,10 +267,7 @@ export function OnlineLobby({
 								動物{" "}
 								<select
 									aria-label="動物"
-									value={
-										room.players.find((p) => p.id === socket.id)?.character ??
-										"cat"
-									}
+									value={animal}
 									onChange={(e) =>
 										socket
 											.timeout(5000)
@@ -289,11 +327,17 @@ export function OnlineLobby({
 								</select>
 							</label>
 						</div>
+						<p>
+							{animalIcons[animal]} {animalTraits[animal]}
+						</p>
 						<ol>
 							{room.players.map((player, index) => (
 								<li key={player.id}>
 									<strong>{player.name}</strong>
-									<span>{characters[player.character]}</span>
+									<span>
+										{animalIcons[player.character]}{" "}
+										{characters[player.character]}
+									</span>
 									{index === 0 && <span>ホスト</span>}
 									{player.id === socket.id && <span>あなた</span>}
 								</li>
@@ -343,28 +387,36 @@ export function OnlineLobby({
 									required
 								/>
 							</label>
-							<label>
-								部屋{" "}
-								<select
-									aria-label="部屋"
-									value={selectedRoom}
-									onChange={(e) => setSelectedRoom(Number(e.target.value))}
-								>
-									{rooms.map((room) => (
-										<option key={room.id} value={room.id}>
-											{room.id}番　{room.players.length}/6
-											{room.phase === "playing" ? " 対戦中" : ""}
-										</option>
-									))}
-								</select>
-							</label>
+							<fieldset className="room-choices">
+								<legend>部屋</legend>
+								{rooms.map((r) => (
+									<button
+										key={r.id}
+										type="button"
+										aria-pressed={r.id === selectedRoom}
+										onClick={() => setSelectedRoom(r.id)}
+									>
+										{r.id}番　{r.players.length}/6
+										<span>
+											{r.phase === "playing"
+												? "対戦中"
+												: r.players.length >= 6
+													? "満室"
+													: "入室可"}
+										</span>
+									</button>
+								))}
+							</fieldset>
 							<button
 								type="submit"
-								disabled={connection !== "ready" || pending || !name.trim()}
+								disabled={
+									connection !== "ready" || pending || !name.trim() || blocked
+								}
 							>
 								入室
 							</button>
 						</form>
+						{blockedReason && <p role="status">{blockedReason}</p>}
 						{chosen?.players.length ? (
 							<p>入室者　{chosen.players.map((p) => p.name).join("、")}</p>
 						) : null}

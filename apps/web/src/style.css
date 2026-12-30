@@ -17,6 +17,14 @@ main {
 	width: min(98vw, 1400px);
 	margin: 0 auto;
 }
+main:has(.field) {
+	width: min(98vw, 2000px);
+	height: 100dvh;
+	min-height: 410px;
+	display: flex;
+	flex-direction: column;
+	padding-bottom: 4px;
+}
 header,
 h1,
 nav,
@@ -36,13 +44,13 @@ header {
 	white-space: nowrap;
 }
 h1 {
-	font-family: "M PLUS Rounded 1c", "Noto Sans JP", system-ui, sans-serif;
+	font-family: "Hiragino Maru Gothic ProN", "Yu Gothic", "Noto Sans JP", system-ui, sans-serif;
 	font-size: 24px;
 	font-weight: 800;
 	letter-spacing: 0.03em;
 	margin: 0;
 }
-h1 svg {
+h1 :is(svg, img) {
 	width: 36px;
 }
 button,
@@ -63,18 +71,63 @@ section {
 	overflow: hidden;
 	box-shadow: 0 5px #17263722;
 }
-.field {
-	background: #203247;
+main:has(.field) > section {
+	display: flex;
+	flex-direction: column;
+	flex: 1;
+	min-height: 0;
 }
+.field {
+	position: relative;
+	background: #203247;
+	flex: 1;
+	min-height: 170px;
+	display: grid;
+	place-items: center;
+	container-type: size;
+}
+.turn-chip, .result-card {
+	position: absolute;
+	z-index: 1;
+	left: 50%;
+	transform: translateX(-50%);
+	color: #203247;
+	background: #fffdf3;
+	border-radius: 12px;
+	border: 2px solid #203247;
+	box-shadow: 0 2px 8px #18243355;
+}
+.turn-chip {
+	top: 10px;
+	display: flex;
+	gap: 12px;
+	padding: 5px 12px;
+	pointer-events: none;
+	white-space: nowrap;
+}
+.turn-chip:where(.urgent) span {
+	color: #a21e20;
+}
+.result-card {
+	top: 50%;
+	transform: translate(-50%, -50%);
+	width: min(340px, 92%);
+	padding: 14px 20px;
+}
+.result-card h2 { margin: 0 0 8px; font-size: 20px; }
+.result-card ul, .battle-log ul { list-style: none; padding: 0; margin: 0; }
+.result-card li { display: grid; grid-template-columns: 1fr auto auto; gap: 10px; padding-block: 3px; }
+.battle-log { margin-top: 6px; color: #e8eef6; }
+.battle-log summary { cursor: pointer; }
+.battle-log ul { padding-left: 18px; }
 canvas {
 	display: block;
 	max-width: 100%;
-	width: auto;
+	width: min(100cqw, 240cqh);
 	height: auto;
-	max-height: max(430px, calc(100dvh - 215px));
 	margin: auto;
 	touch-action: none;
-	cursor: crosshair;
+	cursor: default;
 }
 .panel {
 	padding: 10px 16px 14px;
@@ -93,8 +146,23 @@ canvas {
 	padding: 3px 12px;
 	border-radius: 20px;
 }
-.red .summary b {
-	background: #ffa08f;
+.game-help {
+	position: relative;
+	z-index: 2;
+}
+.game-help summary {
+	cursor: pointer;
+}
+.game-help > div {
+	position: absolute;
+	right: 0;
+	top: 100%;
+	width: min(340px, 80vw);
+	padding: 8px 14px;
+	border: 2px solid #203247;
+	border-radius: 10px;
+	background: #fffdf3;
+	white-space: normal;
 }
 .summary-note {
 	flex-shrink: 0;
@@ -169,7 +237,22 @@ canvas {
 	display: flex;
 	align-items: center;
 	gap: 12px;
+	flex-wrap: wrap;
 }
+.lobby-controls label { white-space: nowrap; }
+.room-choices {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 8px;
+	flex-basis: 100%;
+	min-inline-size: 0;
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+.room-choices button { display: grid; gap: 2px; }
+.room-choices button[aria-pressed="true"] { background: #ffdc77; }
+.room-choices button span { font-weight: 500; }
 .lobby-options {
 	flex-wrap: wrap;
 }
@@ -246,6 +329,7 @@ canvas {
 }
 .buttons svg {
 	width: 22px;
+	flex: 0 0 22px;
 }
 kbd {
 	font: inherit;
@@ -258,7 +342,7 @@ kbd {
 }
 .buttons button:disabled {
 	background: #9da9b8;
-	color: #485465;
+	color: #303b4a;
 	filter: grayscale(1);
 	cursor: default;
 }

@@ -1,6 +1,6 @@
 import type { Character } from "./fuel.ts";
 import type { Stage } from "./terrain.ts";
-import type { Aim, Battle, Tank, Team } from "./battle.ts";
+import type { Aim, Battle, EliminationReason, Tank, Team } from "./battle.ts";
 
 export const TURN_MS = 20_000;
 
@@ -46,7 +46,14 @@ export type Input = {
 export type Result = {
 	winnerId: string | null;
 	winnerTeam?: Team;
-	reason: "knockout" | "fall" | "forfeit" | "disconnect" | "water" | "inactive";
+	reason: EliminationReason | "multiple";
+	players: {
+		id: string;
+		name: string;
+		hp: number;
+		wins: number;
+		elimination?: EliminationReason;
+	}[];
 };
 export type BattleFrame = {
 	match: number;
@@ -71,6 +78,7 @@ export type ClientEvents = {
 	start: (reply: Reply) => void;
 	input: (input: Input, reply: Reply) => void;
 	forfeit: (reply: Reply) => void;
+	waiting: (reply: Reply) => void;
 	leave: (reply: Reply) => void;
 };
 export type ServerEvents = {

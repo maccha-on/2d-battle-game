@@ -1,6 +1,8 @@
 import type { Server as HttpServer } from "node:http";
 import {
+	addEvent,
 	airborne,
+	battleSolid,
 	battleEnded,
 	characters,
 	chooseWeapon,
@@ -14,11 +16,11 @@ import {
 	maps,
 	MAX_PLAYERS,
 	moveGroup,
+	onIce,
 	placeMine,
 	ROOM_COUNT,
 	shuffled,
 	skip,
-	solid,
 	STEP,
 	tick,
 	TURN_MS,
@@ -28,6 +30,7 @@ import {
 	type BattleFrame,
 	type ClientEvents,
 	type Direction,
+	type EliminationReason,
 	type Player,
 	type PrivatePreview,
 	type Reply,
@@ -65,14 +68,13 @@ type Match = {
 	sequences: number[];
 	idle: number[];
 	used: boolean;
-	warning?: string;
 	lastFrame: number;
 	dirty: boolean;
 	fullGround: boolean;
 	drafts?: Draft[];
 	replay?: Replay;
 	result?: Result;
-	reason?: Result["reason"];
+	lastEliminations: EliminationReason[];
 };
 type Room = {
 	id: number;
@@ -80,7 +82,15 @@ type Room = {
 	settings: Settings;
 	match?: Match;
 	edited: boolean;
+	wins: Map<string, number>;
 };
+function applyDefaultMode(room: Room) {
+	if (!room.edited)
+		room.settings = {
+			...room.settings,
+			mode: room.players.length >= 4 ? "simultaneous" : "sequential",
+		};
+}
 const stepMs = STEP * 1000;
 const maxSteps = Math.ceil(TURN_MS / stepMs);
 const defaults: Settings = {
@@ -190,6 +200,7 @@ export function attachOnline(server: HttpServer) {
 		players: [],
 		settings: { ...defaults },
 		edited: false,
+		wins: new Map(),
 	}));
 	let nextId = 0;
 	function view(room: Room): RoomView {
@@ -231,7 +242,16 @@ export function attachOnline(server: HttpServer) {
 			match: match.id,
 			players: match.players,
 			result: match.result,
-			warning: match.warning,
+			warning:
+				match.players
+					.filter(
+						(_, i) =>
+							match.idle[i] === 2 &&
+							match.battle.tanks[i] &&
+							isAlive(match.battle.tanks[i]),
+					)
+					.map((p) => `${p.name}さんは、次も操作がないと脱落します`)
+					.join(" ／ ") || undefined,
 			remainingMs:
 				!match.result && !match.replay && b.phase === "move"
 					? Math.max(0, match.deadline - now)
@@ -249,6 +269,8 @@ export function attachOnline(server: HttpServer) {
 			ground: match.fullGround ? b.ground : undefined,
 			state: {
 				stage: b.stage,
+				platformStep: b.platformStep,
+				events: b.events,
 				rules: b.rules,
 				round: b.round,
 				water: b.water,
@@ -291,21 +313,26 @@ export function attachOnline(server: HttpServer) {
 		});
 		const team =
 			match.battle.rules?.format === "team" ? survivors[0]?.team : undefined;
-		const falls = match.battle.tanks.some((t) => t.y >= HEIGHT);
+		const winnerId =
+			!team && survivors.length === 1 ? (survivors[0]?.id ?? null) : null;
+		for (const p of match.players)
+			if (p.id === winnerId || (team && p.team === team))
+				room.wins.set(p.id, (room.wins.get(p.id) ?? 0) + 1);
+		const reasons = new Set(match.lastEliminations);
 		match.result = {
-			winnerId:
-				!team && survivors.length === 1 ? (survivors[0]?.id ?? null) : null,
+			winnerId,
 			winnerTeam: team,
 			reason:
-				match.reason ??
-				(falls
-					? "fall"
-					: match.battle.water !== undefined &&
-							match.battle.tanks.some(
-								(t) => t.y >= (match.battle.water ?? HEIGHT),
-							)
-						? "water"
-						: "knockout"),
+				reasons.size > 1
+					? "multiple"
+					: (match.lastEliminations[0] ?? "knockout"),
+			players: match.players.map((p, i) => ({
+				id: p.id,
+				name: p.name,
+				hp: match.battle.tanks[i]?.hp ?? 0,
+				wins: room.wins.get(p.id) ?? 0,
+				elimination: match.battle.tanks[i]?.elimination,
+			})),
 		};
 		match.fullGround = true;
 		match.direction = 0;
@@ -319,7 +346,6 @@ export function attachOnline(server: HttpServer) {
 		match.direction = 0;
 		match.used = false;
 		match.replay = undefined;
-		match.reason = undefined;
 		match.drafts =
 			match.battle.rules?.mode === "simultaneous"
 				? match.battle.tanks.map((_, i) => makeDraft(match.battle, i))
@@ -328,6 +354,20 @@ export function attachOnline(server: HttpServer) {
 	function update(room: Room, match: Match, next: Battle, now: number) {
 		const prev = match.battle;
 		if (next === prev) return;
+		const eliminated: EliminationReason[] = [];
+		const tanks = next.tanks.map((tank, i) => {
+			const before = prev.tanks[i];
+			if (!before || !isAlive(before) || isAlive(tank)) return tank;
+			const reason =
+				tank.elimination ?? (tank.y >= HEIGHT ? "fall" : "knockout");
+			eliminated.push(reason);
+			next = addEvent(next, { kind: "elimination", target: i, reason });
+			return { ...tank, elimination: reason };
+		});
+		if (eliminated.length) {
+			match.lastEliminations = eliminated;
+			next = { ...next, tanks };
+		}
 		const active = next.tanks[next.active];
 		if (
 			!match.replay &&
@@ -338,6 +378,7 @@ export function attachOnline(server: HttpServer) {
 			!battleEnded(next) &&
 			!airborne(next)
 		) {
+			match.battle = next;
 			update(room, match, skip(next), now);
 			return;
 		}
@@ -374,17 +415,16 @@ export function attachOnline(server: HttpServer) {
 		room: Room,
 		match: Match,
 		seat: number,
-		reason: Result["reason"],
+		reason: EliminationReason,
 		now: number,
 	) {
 		const tank = match.battle.tanks[seat];
 		if (!tank || !isAlive(tank)) return;
 		if (seat === match.battle.active) match.direction = 0;
-		match.reason = reason;
 		const b = {
 			...match.battle,
 			tanks: match.battle.tanks.map((t, i) =>
-				i === seat ? { ...t, hp: 0 } : t,
+				i === seat ? { ...t, hp: 0, elimination: reason } : t,
 			),
 			notice:
 				reason === "inactive"
@@ -417,9 +457,14 @@ export function attachOnline(server: HttpServer) {
 	) {
 		const count = used ? 0 : (match.idle[seat] ?? 0) + 1;
 		match.idle[seat] = count;
-		if (count === 2)
-			match.warning = `${match.players[seat]?.name}さんは、次も操作がないと脱落します`;
+		if (count === 2) match.dirty = true;
 		if (count >= 3) eliminate(room, match, seat, "inactive", now);
+	}
+	function markInput(match: Match, seat: number) {
+		if (match.idle[seat]) {
+			match.idle[seat] = 0;
+			match.dirty = true;
+		}
 	}
 	function beginReplayIfReady(room: Room, match: Match, now: number) {
 		const drafts = match.drafts;
@@ -456,7 +501,12 @@ export function attachOnline(server: HttpServer) {
 				continue;
 			d.path.push(d.direction);
 			if (d.direction) d.length = d.path.length;
-			if (d.direction || tank.vy || !solid(d.battle.ground, tank.x, tank.y)) {
+			if (
+				d.direction ||
+				tank.vy ||
+				onIce(d.battle, tank) ||
+				!battleSolid(d.battle, tank.x, tank.y)
+			) {
 				const directions: Direction[] = [],
 					spent: number[] = [],
 					budgets: number[] = [];
@@ -464,6 +514,9 @@ export function attachOnline(server: HttpServer) {
 				spent[i] = d.battle.travel;
 				budgets[i] = d.battle.fuel;
 				const moved = moveGroup(d.battle, directions, spent, budgets, false);
+				const after = moved.battle.tanks[i];
+				if (after && (tank.x !== after.x || tank.y !== after.y))
+					d.length = d.path.length;
 				d.battle = { ...moved.battle, travel: moved.travel[i] ?? 0 };
 				d.dirty = true;
 				if (fuelLeft(d.battle) === 0) d.direction = 0;
@@ -565,6 +618,7 @@ export function attachOnline(server: HttpServer) {
 				room.match = undefined;
 				room.settings = { ...defaults };
 				room.edited = false;
+				room.wins.clear();
 			} else if (match && !match.result)
 				eliminate(
 					room,
@@ -573,6 +627,7 @@ export function attachOnline(server: HttpServer) {
 					disconnected ? "disconnect" : "forfeit",
 					Date.now(),
 				);
+			if (!room.match) applyDefaultMode(room);
 			roomChanged(room);
 		}
 		socket.on("join", (rawName, id, ack) => {
@@ -593,7 +648,6 @@ export function attachOnline(server: HttpServer) {
 			if (room.players.length >= MAX_PLAYERS) return reply(ack, "満室です");
 			if (room.players.some((p) => p.name === name))
 				return reply(ack, "同じ名前の参加者がいます");
-			room.match = undefined;
 			room.players = [
 				...room.players,
 				{
@@ -602,11 +656,7 @@ export function attachOnline(server: HttpServer) {
 					character: room.players.length === 1 ? "dog" : "cat",
 				},
 			];
-			if (!room.edited)
-				room.settings = {
-					...room.settings,
-					mode: room.players.length >= 4 ? "simultaneous" : "sequential",
-				};
+			applyDefaultMode(room);
 			joined = room;
 			void socket.join(roomKey(room.id));
 			reply(ack);
@@ -620,12 +670,12 @@ export function attachOnline(server: HttpServer) {
 				!validSettings(settings)
 			)
 				return reply(ack, "対戦設定を変更できません");
+			joined.edited ||= settings.mode !== joined.settings.mode;
 			joined.settings = {
 				stage: settings.stage,
 				format: settings.format,
 				mode: settings.mode,
 			};
-			joined.edited = true;
 			reply(ack);
 			roomChanged(joined);
 		});
@@ -682,6 +732,7 @@ export function attachOnline(server: HttpServer) {
 				lastFrame: now,
 				dirty: false,
 				fullGround: true,
+				lastEliminations: [],
 			};
 			room.match = m;
 			prepare(m, now);
@@ -726,6 +777,7 @@ export function attachOnline(server: HttpServer) {
 				if (action.kind === "cancel" && draft.ready && m.drafts) {
 					m.drafts[seat] = makeDraft(m.battle, seat);
 					m.drafts[seat].used = true;
+					markInput(m, seat);
 					publish(room, m, now);
 					publishPreview(m, seat);
 					reply(ack);
@@ -758,7 +810,7 @@ export function attachOnline(server: HttpServer) {
 						if (
 							!player ||
 							player.vy ||
-							!solid(b.ground, player.x, player.y) ||
+							!battleSolid(b, player.x, player.y) ||
 							!(Number(player.ammo[b.weapon]) > 0)
 						)
 							return reply(ack, "現在は砲撃できません");
@@ -766,11 +818,14 @@ export function attachOnline(server: HttpServer) {
 					}
 					draft.ready = true;
 					draft.direction = 0;
-					m.idle[seat] = 0;
+					markInput(m, seat);
 					publish(room, m, now);
 					publishPreview(m, seat);
 					beginReplayIfReady(room, m, now);
-				} else draft.dirty = true;
+				} else {
+					draft.dirty = true;
+					if (draft.used) markInput(m, seat);
+				}
 				reply(ack);
 				return;
 			}
@@ -778,6 +833,7 @@ export function attachOnline(server: HttpServer) {
 			if (action.kind === "move") {
 				m.direction = action.direction;
 				m.used ||= Boolean(action.direction);
+				if (action.direction) markInput(m, seat);
 				reply(ack);
 				return;
 			}
@@ -792,7 +848,7 @@ export function attachOnline(server: HttpServer) {
 							: fire(endMove(b), action.aim);
 			if (next === b) return reply(ack, "現在は操作できません");
 			m.used = true;
-			m.idle[seat] = 0;
+			markInput(m, seat);
 			if (action.kind === "fire" || action.kind === "skip") m.direction = 0;
 			update(room, m, next, now);
 			reply(ack);
@@ -814,6 +870,15 @@ export function attachOnline(server: HttpServer) {
 		});
 		socket.on("leave", (ack) => {
 			quit(false);
+			reply(ack);
+		});
+		socket.on("waiting", (ack) => {
+			const room = joined;
+			if (!room?.match?.result || room.players[0]?.id !== socket.id)
+				return reply(ack, "ホストだけが待機室に戻せます");
+			room.match = undefined;
+			applyDefaultMode(room);
+			roomChanged(room);
 			reply(ack);
 		});
 		socket.on("disconnect", () => quit(true));
