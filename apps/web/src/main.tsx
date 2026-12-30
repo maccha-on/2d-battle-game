@@ -442,8 +442,18 @@ function useBattle(online?: MatchConnection) {
 			frame = requestAnimationFrame(loop);
 		}
 		draw(b);
-		const resize = new ResizeObserver(() => draw(b, preview, trail));
+		const field = el.parentElement;
+		const board = el.closest("section");
+		const resize = new ResizeObserver(() => {
+			if (field && board) {
+				const inset =
+					el.getBoundingClientRect().left - field.getBoundingClientRect().left;
+				board.style.setProperty("--map-inset", `${Math.max(0, inset)}px`);
+			}
+			draw(b, preview, trail);
+		});
 		resize.observe(el);
+		if (field) resize.observe(field);
 		let mounted = true;
 		void document.fonts
 			.load('700 12px "Noto Sans JP"', `${playerNames.join("")}油弾+`)
@@ -520,7 +530,7 @@ function Gauge({
 	maximum: number;
 	speed?: boolean;
 }) {
-	const width = (Math.min(speed ? 100 : maximum, 160) / 160) * 100;
+	const width = speed ? 100 : (Math.min(maximum, 160) / 160) * 100;
 	const marks = [];
 	if (!speed) {
 		for (let amount = 25; amount < maximum; amount += 25) {
@@ -533,7 +543,7 @@ function Gauge({
 	return (
 		<div className="gauge">
 			<span>{label}</span>
-			<div className="gauge-space">
+			<div className={speed ? "gauge-space speed-space" : "gauge-space"}>
 				<div
 					className={speed ? "gauge-track speed" : "gauge-track"}
 					style={{
@@ -916,7 +926,8 @@ function GameBoard({
 								disabled={!available || falling || !localTank.minesLeft}
 								onClick={() => actions.current.mine()}
 							>
-								地雷 {localTank.minesLeft ?? 0}（M）
+								<kbd>M</kbd>
+								地雷 <strong>{localTank.minesLeft ?? 0}</strong>
 							</button>
 						)}
 						{planning && locked && (
@@ -964,7 +975,7 @@ function GameBoard({
 					</div>
 					{online && latestLog?.length ? (
 						<details className="battle-log">
-							<summary>{latestLog.at(-1)?.text}</summary>
+							<summary>ゲームログ</summary>
 							<ul>
 								{latestLog.slice(-4).map((entry) => (
 									<li key={entry.id}>{entry.text}</li>

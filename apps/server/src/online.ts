@@ -15,9 +15,11 @@ import {
 	isAlive,
 	maps,
 	MAX_PLAYERS,
+	normalizePlayerName,
 	moveGroup,
 	onIce,
 	placeMine,
+	PLAYER_NAME_HINT,
 	ROOM_COUNT,
 	shuffled,
 	skip,
@@ -98,7 +100,6 @@ const defaults: Settings = {
 	format: "solo",
 	mode: "sequential",
 };
-const roomKey = (id: number) => `match-room-${id}`;
 
 function readAction(value: unknown): Action | undefined {
 	if (typeof value !== "object" || !value) return;
@@ -206,7 +207,7 @@ export function attachOnline(server: HttpServer) {
 	function view(room: Room): RoomView {
 		return {
 			id: room.id,
-			players: room.players,
+			players: room.players.map(({ id, name }) => ({ id, name })),
 			settings: room.settings,
 			phase: room.match
 				? room.match.result
@@ -216,7 +217,9 @@ export function attachOnline(server: HttpServer) {
 		};
 	}
 	function roomChanged(room: Room) {
-		io.to(roomKey(room.id)).emit("room", view(room));
+		const shared = view(room);
+		for (const { id, character } of room.players)
+			io.to(id).emit("room", { ...shared, character });
 		io.emit("rooms", rooms.map(view));
 	}
 	function publishPreview(match: Match, seat: number) {
@@ -612,7 +615,6 @@ export function attachOnline(server: HttpServer) {
 			if (!room) return;
 			joined = undefined;
 			room.players = room.players.filter((p) => p.id !== socket.id);
-			void socket.leave(roomKey(room.id));
 			const match = room.match;
 			if (!room.players.length) {
 				room.match = undefined;
@@ -633,13 +635,9 @@ export function attachOnline(server: HttpServer) {
 		socket.on("join", (rawName, id, ack) => {
 			if (typeof rawName !== "string")
 				return reply(ack, "名前を入力してください");
-			const name = rawName.trim().normalize("NFC");
-			if (
-				!name ||
-				[...name].length > 12 ||
-				[...name].some((c) => c.charCodeAt(0) < 32)
-			)
-				return reply(ack, "名前は1〜12文字で入力してください");
+			const name = normalizePlayerName(rawName);
+			if (!name)
+				return reply(ack, `名前を入力してください（${PLAYER_NAME_HINT}）`);
 			if (joined) return reply(ack, "すでに入室しています");
 			const room = rooms.find((r) => r.id === id);
 			if (!room) return reply(ack, "部屋を選んでください");
@@ -658,7 +656,6 @@ export function attachOnline(server: HttpServer) {
 			];
 			applyDefaultMode(room);
 			joined = room;
-			void socket.join(roomKey(room.id));
 			reply(ack);
 			roomChanged(room);
 		});

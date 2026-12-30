@@ -5,6 +5,7 @@ import type {
 	BattleFrame,
 	ClientEvents,
 	Input,
+	JoinedRoomView,
 	RoomView,
 	ServerEvents,
 } from "@game-2d-tank/game-core";
@@ -36,15 +37,17 @@ it("名前だけで入室し、2人で手番、地形同期、切断、再戦を
 			);
 			clients.push(socket);
 			const frames: BattleFrame[] = [];
-			const rooms: RoomView[] = [];
+			const rooms: JoinedRoomView[] = [];
+			const lobby: RoomView[][] = [];
 			socket.on("battle", (frame) => frames.push(frame));
 			socket.on("room", (room) => rooms.push(room));
+			socket.on("rooms", (views) => lobby.push(views));
 			await new Promise<void>((resolve, reject) => {
 				socket.once("connect", resolve);
 				socket.once("connect_error", reject);
 				socket.connect();
 			});
-			return { socket, frames, rooms };
+			return { socket, frames, rooms, lobby };
 		}
 		const host = await client();
 		expect(host.socket.io.engine.transport).toMatchObject({
@@ -61,6 +64,24 @@ it("名前だけで入室し、2人で手番、地形同期、切断、再戦を
 		).toContain("同じ名前");
 		expect(
 			await guest.socket.timeout(1000).emitWithAck("join", "アカ", 1),
+		).toEqual({});
+		expect(
+			await host.socket.timeout(1000).emitWithAck("character", "fox"),
+		).toEqual({});
+		const roster = [
+			{ id: host.socket.id, name: "アオ" },
+			{ id: guest.socket.id, name: "アカ" },
+		];
+		await vi.waitFor(() => {
+			expect(host.rooms.at(-1)).toMatchObject({ character: "fox" });
+			expect(guest.rooms.at(-1)).toMatchObject({ character: "dog" });
+			expect(guest.rooms.at(-1)?.players).toEqual(roster);
+			expect(
+				outsider.lobby.at(-1)?.find((room) => room.id === 1)?.players,
+			).toEqual(roster);
+		});
+		expect(
+			await host.socket.timeout(1000).emitWithAck("character", "cat"),
 		).toEqual({});
 		expect(
 			(await guest.socket.timeout(1000).emitWithAck("start")).error,

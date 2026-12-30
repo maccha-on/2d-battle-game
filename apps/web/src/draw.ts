@@ -350,26 +350,40 @@ function playerLabels(
 	scale: number,
 	names: readonly string[],
 ) {
-	const labels = b.tanks.flatMap((t, id) =>
-		!isAlive(t)
-			? []
-			: [
-					{
-						id,
-						hp: t.hp,
-						maxHp: t.maxHp,
-						x: Math.max(60, Math.min(WIDTH * scale - 60, t.x * scale)),
-						y: Math.min(HEIGHT * scale - 24, t.y * scale + 5),
-					},
-				],
-	);
+	c.save();
+	c.scale(1 / scale, 1 / scale);
+	c.font = '700 12px "Noto Sans JP", system-ui, sans-serif';
+	c.textAlign = "center";
+	c.textBaseline = "top";
+	const maxNameWidth = 96;
+	const labels = b.tanks.flatMap((t, id) => {
+		if (!isAlive(t)) return [];
+		const prefix = t.team === "red" ? "赤 " : t.team === "blue" ? "青 " : "";
+		const name = prefix + (names[id] ?? "");
+		const halfWidth =
+			Math.max(56, Math.min(maxNameWidth, c.measureText(name).width)) / 2 + 4;
+		return [
+			{
+				name,
+				hp: t.hp,
+				maxHp: t.maxHp,
+				halfWidth,
+				x: Math.max(
+					halfWidth,
+					Math.min(WIDTH * scale - halfWidth, t.x * scale),
+				),
+				y: Math.min(HEIGHT * scale - 24, t.y * scale + 5),
+			},
+		];
+	});
 	labels.sort((a, b) => a.y - b.y);
 	for (const [index, label] of labels.entries()) {
 		const prior = labels.slice(0, index);
 		const conflicts = (y: number) =>
 			prior.some(
 				(other) =>
-					Math.abs(other.x - label.x) < 120 && Math.abs(other.y - y) < 24,
+					Math.abs(other.x - label.x) < other.halfWidth + label.halfWidth &&
+					Math.abs(other.y - y) < 24,
 			);
 		if (!conflicts(label.y)) continue;
 		for (let offset = 25; offset <= 25 * labels.length; offset += 25) {
@@ -382,19 +396,12 @@ function playerLabels(
 			}
 		}
 	}
-	c.save();
-	c.scale(1 / scale, 1 / scale);
-	c.font = '700 12px "Noto Sans JP", system-ui, sans-serif';
-	c.textAlign = "center";
-	c.textBaseline = "top";
-	for (const { id, x, y, hp, maxHp } of labels) {
+	for (const { name, x, y, hp, maxHp } of labels) {
 		c.lineWidth = 3;
 		c.strokeStyle = ink;
-		const team = b.tanks[id]?.team;
-		const name = `${team === "red" ? "赤 " : team === "blue" ? "青 " : ""}${names[id] ?? ""}`;
-		c.strokeText(name, x, y, 116);
+		c.strokeText(name, x, y, maxNameWidth);
 		c.fillStyle = "white";
-		c.fillText(name, x, y, 116);
+		c.fillText(name, x, y, maxNameWidth);
 		box(c, x - 28, y + 15, 56, 6, 3, ink, 1);
 		for (let amount = 25; amount < maxHp; amount += 25) {
 			c.fillStyle = "#8295a9";

@@ -43,6 +43,9 @@ header {
 	gap: 8px;
 	white-space: nowrap;
 }
+main:has(.field) > header {
+	flex: none;
+}
 h1 {
 	font-family: "Hiragino Maru Gothic ProN", "Yu Gothic", "Noto Sans JP", system-ui, sans-serif;
 	font-size: 24px;
@@ -74,13 +77,13 @@ section {
 main:has(.field) > section {
 	display: flex;
 	flex-direction: column;
-	flex: 1;
 	min-height: 0;
 }
 .field {
+	--field-ratio: 2.4;
 	position: relative;
 	background: #203247;
-	flex: 1;
+	aspect-ratio: var(--field-ratio);
 	min-height: 170px;
 	display: grid;
 	place-items: center;
@@ -123,14 +126,16 @@ main:has(.field) > section {
 canvas {
 	display: block;
 	max-width: 100%;
-	width: min(100cqw, 240cqh);
+	width: min(100cqw, calc(100cqh * var(--field-ratio)));
 	height: auto;
 	margin: auto;
 	touch-action: none;
 	cursor: default;
 }
 .panel {
+	flex: none;
 	padding: 10px 16px 14px;
+	padding-inline: var(--map-inset, 16px);
 	color: white;
 }
 .summary {
@@ -194,30 +199,42 @@ canvas {
 }
 .wind-track {
 	position: relative;
-	width: min(16vw, 150px);
+	width: min(13vw, 130px);
 	height: 14px;
 	border-radius: 6px;
-	overflow: hidden;
 	background: #465c75;
 }
 .wind-track::after {
 	content: "";
 	position: absolute;
-	inset-block: 0;
+	inset-block: -3px;
 	left: 50%;
-	width: 1px;
-	background: #d0ddee;
+	width: 2px;
+	transform: translateX(-50%);
+	border-radius: 1px;
+	background: #fff;
+	box-shadow: 0 0 0 1px #203247;
+	z-index: 1;
 }
 .wind-fill {
 	position: absolute;
 	inset-block: 0;
 	background: #a8d8ff;
+	border-radius: inherit;
 }
 .lobby-card {
 	max-width: 540px;
 	margin: 24px auto;
 	padding: 24px;
 	background: #fffdf7;
+}
+.lobby-card.waiting-room {
+	max-width: 620px;
+}
+.lobby-card.room-browser {
+	max-width: 1000px;
+	margin-top: 12px;
+	padding: 18px 20px;
 }
 .lobby-card h2 {
 	margin: 0;
@@ -243,31 +260,100 @@ canvas {
 .room-choices {
 	display: grid;
 	grid-template-columns: repeat(4, minmax(0, 1fr));
-	gap: 8px;
-	flex-basis: 100%;
+	gap: 12px;
 	min-inline-size: 0;
 	margin: 0;
 	padding: 0;
 	border: 0;
 }
-.room-choices button { display: grid; gap: 2px; }
-.room-choices button[aria-pressed="true"] { background: #ffdc77; }
-.room-choices button span { font-weight: 500; }
-.lobby-options {
+.room-choices legend {
+	padding: 0;
+	margin-bottom: 8px;
+}
+.room-choice {
+	display: grid;
+	align-content: start;
+	gap: 8px;
+	min-width: 0;
+	min-height: 72px;
+	padding: 8px 10px;
+	text-align: left;
+}
+.room-choice[aria-pressed="true"] {
+	border-color: #8b5417;
+	background: #fff0c6;
+	box-shadow: 0 2px #8b5417;
+}
+.room-choice-header {
+	display: grid;
+	grid-template-columns: auto auto 1fr;
+	align-items: center;
+	gap: 8px;
+	white-space: nowrap;
+}
+.room-availability {
+	justify-self: end;
+	color: #2f6254;
+}
+.room-availability:is([data-status="対戦中"], [data-status="満室"]) {
+	color: #8b3c33;
+}
+.room-roster {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 2px 8px;
+	padding-top: 6px;
+	border-top: 1px solid #2032472b;
+	line-height: 1.25;
+	font-weight: 500;
+	overflow-wrap: anywhere;
+}
+.room-entry {
+	display: grid;
+	gap: 14px;
+}
+.room-entry-name {
 	flex-wrap: wrap;
+}
+.room-entry-name:has(input[aria-invalid="true"]) > span {
+	color: #a3292b;
+}
+.room-entry-footer {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding-top: 10px;
+	border-top: 1px solid #2032472b;
+}
+.room-entry-footer button {
+	min-width: 86px;
+}
+:where(.room-entry-footer) button:enabled {
+	background: #ffdc77;
+}
+.waiting-settings {
+	min-inline-size: 0;
+	margin: 0 0 12px;
+	padding: 0;
+	border: 0;
+}
+.waiting-settings legend {
+	padding: 0;
+	margin-bottom: 8px;
 }
 .match-warning {
 	margin: 8px 0 0;
 	color: #ffd363;
 }
-.lobby-controls input {
+:is(.lobby-controls, .room-entry) input {
 	font: inherit;
 	width: min(45vw, 240px);
 	padding: 7px 9px;
 	border: 1px solid #465c75;
 	border-radius: 8px;
 }
-:where(.lobby-controls) button:disabled {
+:where(.lobby-controls, .room-entry-footer) button:disabled {
 	background: #e4e9ef;
 	color: #646d7a;
 }
@@ -282,6 +368,9 @@ canvas {
 }
 .gauge-space {
 	width: min(24vw, 240px);
+}
+.gauge-space.speed-space {
+	width: min(15vw, 150px);
 }
 .gauge strong {
 	min-width: 3ch;
@@ -323,7 +412,6 @@ canvas {
 	justify-content: center;
 	gap: 6px;
 	min-height: 36px;
-	width: 135px;
 	white-space: nowrap;
 	box-shadow: 0 3px #101b27;
 }
@@ -333,6 +421,9 @@ canvas {
 }
 kbd {
 	font: inherit;
+	display: inline-grid;
+	place-items: center;
+	min-width: 1.4em;
 	background: #15213619;
 	border-radius: 4px;
 	padding: 2px 5px;
@@ -350,7 +441,6 @@ kbd {
 	color: white;
 	background: #445971;
 	width: auto;
-	margin-left: auto;
 	padding: 4px 18px;
 }
 button:enabled:hover {
@@ -360,6 +450,9 @@ button:enabled:active {
 	transform: translateY(2px);
 }
 @media (max-width: 900px) {
+	.room-choices {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
 	header nav {
 		gap: 5px;
 	}
