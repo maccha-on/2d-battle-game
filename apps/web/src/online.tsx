@@ -262,7 +262,7 @@ export function OnlineLobby({
 					オンライン対戦
 				</h1>
 				<button type="button" onClick={back}>
-					ゲーム画面へ戻る
+					トップへ戻る
 				</button>
 			</header>
 			<section

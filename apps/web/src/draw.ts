@@ -5,6 +5,7 @@ import {
 	ICE,
 	SOIL,
 	STEEL,
+	WOOD,
 	WIDTH,
 	TANK,
 	TARGET_RADIUS,
@@ -75,10 +76,17 @@ function path(c: Ctx, d: string, color: string, line = 0) {
 function landscape(c: Ctx, b: Battle, original: Uint8Array) {
 	const { ground, stage } = b;
 	const night = stage === "warp",
-		sunset = stage === "sky";
+		sunset = stage === "sky",
+		canyon = stage === "canyon";
 	const sky = c.createLinearGradient(0, 0, 0, HEIGHT);
-	sky.addColorStop(0, night ? "#1c2354" : sunset ? "#f18185" : "#6bd2fa");
-	sky.addColorStop(1, night ? "#926ac6" : sunset ? "#fff1ad" : "#fffbce");
+	sky.addColorStop(
+		0,
+		night ? "#1c2354" : sunset ? "#f18185" : canyon ? "#9ed8ee" : "#6bd2fa",
+	);
+	sky.addColorStop(
+		1,
+		night ? "#926ac6" : sunset ? "#fff1ad" : canyon ? "#fbd6aa" : "#fffbce",
+	);
 	c.fillStyle = sky;
 	c.fillRect(0, 0, WIDTH, HEIGHT);
 	c.save();
@@ -170,6 +178,17 @@ function landscape(c: Ctx, b: Battle, original: Uint8Array) {
 			dot(c, 0, 0, 5, ink);
 			c.restore();
 		}
+	} else if (canyon) {
+		path(
+			c,
+			"M0 290H95L144 212H264L322 321H425L470 368H560L624 228H742L777 302H887L954 188H1062L1114 276H1200V740H0Z",
+			"#dca68d",
+		);
+		path(
+			c,
+			"M0 363H112L168 282H252L298 340H414L459 438H574L615 368H724L780 425H874L922 303H1050L1104 354H1200V740H0Z",
+			"#ebc3a6",
+		);
 	} else {
 		for (let layer = 0; layer < 3; layer++) {
 			c.fillStyle = night ? "#21194d66" : "#af52774d";
@@ -203,6 +222,18 @@ function landscape(c: Ctx, b: Battle, original: Uint8Array) {
 			depth += CELL;
 			const material = ground[cell];
 			if (!material) continue;
+			if (material === WOOD) {
+				c.fillStyle =
+					layer < 2
+						? "#57341f"
+						: x % 20 < 2
+							? "#774b29"
+							: layer < 10
+								? "#e9a94e"
+								: "#a46632";
+				c.fillRect(x, y, CELL, CELL);
+				continue;
+			}
 			if (material === STEEL || material === ICE) {
 				c.fillStyle =
 					material === STEEL
@@ -253,6 +284,17 @@ function landscape(c: Ctx, b: Battle, original: Uint8Array) {
 							: layer < 25
 								? "#ad4a58"
 								: "#865066";
+			if (canyon)
+				c.fillStyle =
+					layer < 2
+						? "#4c3029"
+						: layer < 12
+							? "#efb673"
+							: layer < 26
+								? "#9e5d3b"
+								: Math.floor((y + 6 * Math.sin(x / 70)) / 24) % 3 === 0
+									? "#b87048"
+									: "#8f503b";
 			c.fillRect(x, y, CELL, CELL);
 		}
 	}
@@ -278,6 +320,7 @@ function landscape(c: Ctx, b: Battle, original: Uint8Array) {
 		let y = 0;
 		while (y < HEIGHT && !solid(ground, x, y)) y += CELL;
 		if (
+			!canyon &&
 			y < HEIGHT &&
 			materialAt(ground, x, y) === SOIL &&
 			!solid(original, x, y - CELL) &&
@@ -316,7 +359,11 @@ function tank(
 	box(c, -17, -35, 34, 16, 6, light, 3);
 	c.save();
 	c.translate(0, -25);
-	c.rotate(aim ? Math.atan2(aim.y, aim.x) : id ? Math.PI + 0.44 : -0.44);
+	c.rotate(
+		aim
+			? Math.atan2(aim.y, aim.x)
+			: (t.turretAngle ?? (id ? Math.PI + 0.44 : -0.44)),
+	);
 	box(c, 8, -5, 33, 10, 3, color, 3);
 	box(c, 34, -7, 10, 14, 3, light, 3);
 	if (aim) for (let j = 0; j < 5; j++) dot(c, 53 + j * 10, 0, 3, "#fff");
@@ -547,16 +594,16 @@ export function renderer(
 					32,
 					6,
 					item.kind === "回復"
-						? "#e85453"
+						? "#fff"
 						: item.kind === "燃料"
 							? "#209675"
 							: "#db8725",
 					3,
 				);
-				c.fillStyle = "white";
+				c.fillStyle = item.kind === "回復" ? "#c82935" : "#fff";
 				c.textAlign = "center";
 				c.font = '700 20px "Noto Sans JP", system-ui, sans-serif';
-				c.fillText({ 回復: "+", 燃料: "油", 特殊弾: "弾" }[item.kind], 0, 8);
+				c.fillText({ 回復: "＋", 燃料: "油", 特殊弾: "弾" }[item.kind], 0, 8);
 			}
 			c.restore();
 		}

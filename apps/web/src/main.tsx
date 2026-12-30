@@ -10,7 +10,6 @@ import {
 	type Stage,
 	airborne,
 	createBattle,
-	createPractice,
 	endMove,
 	fire,
 	fuelLeft,
@@ -68,7 +67,6 @@ function useBattle(online?: MatchConnection) {
 	const enabled = useRef(true);
 	const actions = useRef({
 		reset: (_stage?: Stage) => {},
-		mode: (_practice: boolean) => {},
 		select: (_id: number) => {},
 		skip: () => {},
 		mine: () => {},
@@ -145,15 +143,27 @@ function useBattle(online?: MatchConnection) {
 			sentDirection = direction;
 			send({ kind: "move", direction });
 		}
-		function play(name: string, extension = "mp3") {
+		function play(name: string) {
 			if (!enabled.current) return;
-			audio.current[name] ??= new Audio(`/se/${name}.${extension}`);
+			audio.current[name] ??= new Audio(`/se/${name}.mp3`);
 			const clip = audio.current[name];
 			clip.volume = 0.32;
 			clip.currentTime = 0;
 			void clip.play().catch(() => {
 				/* ブラウザが再生を制限しても操作は続ける */
 			});
+		}
+		let lastMoveSound = -Infinity;
+		let movementSound = false;
+		function syncMovementSound(now: number) {
+			const moving = enabled.current && now - lastMoveSound < 140;
+			if (moving === movementSound) return;
+			movementSound = moving;
+			if (moving) {
+				audio.current["move-loop"] ??= new Audio("/se/move-loop.mp3");
+				audio.current["move-loop"].loop = true;
+				play("move-loop");
+			} else audio.current["move-loop"]?.pause();
 		}
 		function cancel() {
 			drag = undefined;
@@ -173,20 +183,37 @@ function useBattle(online?: MatchConnection) {
 			if (next.events !== b.events) {
 				const last = b.events?.at(-1)?.id ?? 0;
 				const added = next.events?.filter((event) => event.id > last) ?? [];
-				if (added.some((event) => event.kind === "shot")) play("SINGLE_ATTACK");
-				if (
-					added.some(
-						(event) => event.kind === "impact" && event.effect === "blast",
-					)
-				)
-					play("DROP_ROCK");
+				const clips = new Set<string>();
+				for (const event of added) {
+					if (event.kind === "shot") clips.add("shot");
+					if (event.kind === "item")
+						clips.add(event.item === "ワープホール" ? "warp" : "pick-up");
+					if (event.kind === "impact")
+						clips.add(
+							event.effect === "warp"
+								? "warp"
+								: {
+										ground: "ground_hit",
+										direct: "direct_hit",
+										mine: "mine",
+									}[event.contact],
+						);
+				}
+				for (const clip of clips) play(clip);
 			}
-			if (
-				!online &&
-				!next.practice &&
-				next.phase === "out" &&
-				b.phase !== "out"
-			) {
+			if (next.phase !== "move" || next.turn !== b.turn)
+				lastMoveSound = -Infinity;
+			else if (
+				next.tanks.some((tank, i) => {
+					const previous = b.tanks[i];
+					const distance = previous ? Math.abs(tank.x - previous.x) : 0;
+					return (
+						isAlive(tank) && tank.vy === 0 && distance > 0 && distance <= 24
+					);
+				})
+			)
+				lastMoveSound = performance.now();
+			if (!online && next.phase === "out" && b.phase !== "out") {
 				const players = next.tanks.filter(isAlive);
 				if (players.length === 1) {
 					const winner = next.tanks.findIndex(isAlive);
@@ -205,14 +232,8 @@ function useBattle(online?: MatchConnection) {
 			reset(stage = b.stage) {
 				cancel();
 				keys.clear();
-				update(
-					b.practice ? createPractice(stage, b.wind, b.seed) : fresh(stage),
-				);
-			},
-			mode(practice: boolean) {
-				cancel();
-				keys.clear();
-				update(practice ? createPractice(b.stage, 0, b.seed) : fresh(b.stage));
+				lastMoveSound = -Infinity;
+				update(fresh(stage));
 			},
 			select(id: number) {
 				if (online) send({ kind: "weapon", index: id });
@@ -280,7 +301,7 @@ function useBattle(online?: MatchConnection) {
 				frame.state.phase === "move" &&
 				b.turn !== frame.state.turn
 			)
-				play("turn", "wav");
+				play("turn");
 			if (b.turn !== frame.state.turn || frame.result) setInputError("");
 			if (
 				frame.replay ||
@@ -416,6 +437,7 @@ function useBattle(online?: MatchConnection) {
 			last = performance.now(),
 			dt = 0;
 		function loop(now: number) {
+			syncMovementSound(now);
 			const left = keys.has("KeyA") || keys.has("ArrowLeft");
 			const right = keys.has("KeyD") || keys.has("ArrowRight");
 			const direction = left === right ? 0 : left ? -1 : 1;
@@ -456,7 +478,7 @@ function useBattle(online?: MatchConnection) {
 		if (field) resize.observe(field);
 		let mounted = true;
 		void document.fonts
-			.load('700 12px "Noto Sans JP"', `${playerNames.join("")}油弾+`)
+			.load('700 12px "Noto Sans JP"', `${playerNames.join("")}油弾＋`)
 			.then(() => {
 				if (mounted) draw(b, preview, trail);
 			})
@@ -471,7 +493,7 @@ function useBattle(online?: MatchConnection) {
 			b.phase === "move" &&
 			!online.latest.planning
 		)
-			play("turn", "wav");
+			play("turn");
 		online?.socket.on("battle", receive);
 		online?.socket.on("preview", receivePreview);
 		if (privatePreview) receivePreview(privatePreview);
@@ -485,6 +507,7 @@ function useBattle(online?: MatchConnection) {
 		el.addEventListener("pointercancel", blur);
 		return () => {
 			mounted = false;
+			for (const clip of Object.values(audio.current)) clip.pause();
 			online?.socket.off("battle", receive);
 			online?.socket.off("preview", receivePreview);
 			cancelAnimationFrame(frame);
@@ -594,11 +617,11 @@ function WindIndicator({ level }: { level: number }) {
 function GameBoard({
 	online,
 	controls,
-	openOnline,
+	back,
 }: {
 	online?: MatchConnection;
 	controls?: ReactNode;
-	openOnline?: () => void;
+	back?: () => void;
 }) {
 	const {
 		canvas,
@@ -637,13 +660,6 @@ function GameBoard({
 		yourTurn &&
 		(!online || (!result && seconds !== 0));
 	const active = b.tanks[b.active];
-	const practice = b.practice;
-	const last = b.phase === "flight" ? undefined : practice?.last;
-	const lastAngle = last
-		? Math.round(
-				(Math.atan2(-last.aim.y, Math.abs(last.aim.x)) * 180) / Math.PI,
-			)
-		: undefined;
 	const survivors = playerNames.filter((_, id) => {
 		const t = b.tanks[id];
 		return t && t.hp > 0 && t.y < HEIGHT;
@@ -681,7 +697,7 @@ function GameBoard({
 	});
 	const summaryPlayers =
 		result?.players ??
-		(!online && !practice && b.phase === "out"
+		(!online && b.phase === "out"
 			? playerNames.map((name, i) => ({
 					id: String(i),
 					name,
@@ -697,9 +713,7 @@ function GameBoard({
 			: planning && locked
 				? "予約しました。ほかのプレイヤーを待っています"
 				: b.phase === "out"
-					? practice
-						? "場外に落下しました ／ リセットで練習を再開できます"
-						: `${survivors.length === 1 ? `${survivors[0]}の勝ちです` : "引き分けです"} ／ リセットで再戦できます`
+					? `${survivors.length === 1 ? `${survivors[0]}の勝ちです` : "引き分けです"} ／ リセットで再戦できます`
 					: falling
 						? "戦車が落下しています"
 						: b.phase === "aim" || aim
@@ -742,39 +756,24 @@ function GameBoard({
 					{online ? (
 						controls
 					) : (
-						<>
-							<select
-								aria-label="モード"
-								value={practice ? "practice" : "battle"}
-								onChange={(e) => {
-									e.currentTarget.blur();
-									if (e.target.value === "online") openOnline?.();
-									else actions.current.mode(e.target.value === "practice");
-								}}
-							>
-								<option value="battle">ローカル対戦</option>
-								<option value="practice">射撃練習</option>
-								<option value="online">オンライン対戦</option>
-							</select>
-							<select
-								aria-label="マップ"
-								value={b.stage}
-								onChange={(e) => {
-									e.currentTarget.blur();
-									actions.current.reset(e.currentTarget.value as Stage);
-								}}
-							>
-								{stages.map((stage) => (
-									<option key={stage} value={stage}>
-										{maps[stage].name} ・ {maps[stage].hint}
-									</option>
-								))}
-							</select>
-						</>
+						<select
+							aria-label="マップ"
+							value={b.stage}
+							onChange={(e) => {
+								e.currentTarget.blur();
+								actions.current.reset(e.currentTarget.value as Stage);
+							}}
+						>
+							{stages.map((stage) => (
+								<option key={stage} value={stage}>
+									{maps[stage].name}
+								</option>
+							))}
+						</select>
 					)}
-					{!online && (
-						<button type="button" onClick={openOnline}>
-							オンライン対戦
+					{back && (
+						<button type="button" onClick={back}>
+							トップへ戻る
 						</button>
 					)}
 					<details className="game-help">
@@ -802,7 +801,7 @@ function GameBoard({
 							onClick={() => {
 								if (
 									b.phase === "out" ||
-									window.confirm("この対戦・練習をリセットしますか？")
+									window.confirm("この対戦をリセットしますか？")
 								)
 									actions.current.reset();
 							}}
@@ -814,6 +813,9 @@ function GameBoard({
 			</header>
 			<section>
 				<div className="field">
+					<div className="field-wind">
+						<WindIndicator level={b.wind} />
+					</div>
 					{online && !result && !replay && b.phase === "move" && (
 						<div
 							className={`turn-chip ${yourTurn && (seconds ?? 20) <= 5 ? "urgent" : ""}`}
@@ -852,35 +854,14 @@ function GameBoard({
 						width={WIDTH * 1.5}
 						height={HEIGHT * 1.5}
 						ref={canvas}
-						aria-label={
-							practice
-								? `${maps[b.stage].name}の射撃練習場`
-								: maps[b.stage].name
-						}
+						aria-label={maps[b.stage].name}
 					/>
 				</div>
 				<div className="panel">
 					<div className="gauges">
 						<Gauge label="燃料" value={fuel} maximum={b.fuel} />
 						<Gauge label="弾速" value={aim?.power ?? 0} maximum={1} speed />
-						<WindIndicator level={b.wind} />
 					</div>
-					{practice && (
-						<div className="practice-record">
-							<span>
-								発射 {practice.shots}　命中 {practice.hits}
-							</span>
-							{last && (
-								<Gauge
-									label={`前回 ${last.aim.x < 0 ? "左" : "右"} ${lastAngle}°`}
-									value={last.aim.power}
-									maximum={1}
-									speed
-								/>
-							)}
-							{last && !last.impact && <span>砲弾が場外に出ました</span>}
-						</div>
-					)}
 					<div className="buttons">
 						{weapons.map((w, i) => {
 							const count = active?.ammo[i] ?? 0;
@@ -940,7 +921,7 @@ function GameBoard({
 								予約取消
 							</button>
 						)}
-						{!practice && !locked && (
+						{!locked && (
 							<button
 								type="button"
 								className="pass"
@@ -960,17 +941,15 @@ function GameBoard({
 								background: `color-mix(in srgb, ${playerColor(active, b.active)}, white 65%)`,
 							}}
 						>
-							{practice
-								? "射撃練習"
-								: planning
-									? `ラウンド${b.round ?? 1}　予約 ${planning.ready}/${planning.eligible}`
-									: replay
-										? `ラウンド${b.round ?? 1}　同時再生`
-										: `ターン${b.turn}　${result || b.phase === "out" ? "終了" : `${playerNames[b.active]}の手番`}`}
+							{planning
+								? `ラウンド${b.round ?? 1}　予約 ${planning.ready}/${planning.eligible}`
+								: replay
+									? `ラウンド${b.round ?? 1}　同時再生`
+									: `ターン${b.turn}　${result || b.phase === "out" ? "終了" : `${playerNames[b.active]}の手番`}`}
 						</b>
 						<span role="status">{inputError || prompt}</span>
 						<span className="summary-note">
-							{!online && !practice && b.phase === "move" ? b.notice : ""}
+							{!online && b.phase === "move" ? b.notice : ""}
 						</span>
 					</div>
 					{online && latestLog?.length ? (
@@ -990,20 +969,42 @@ function GameBoard({
 }
 
 function App() {
-	const [online, setOnline] = useState(false);
-	return online ? (
-		<OnlineLobby
-			back={() => setOnline(false)}
-			renderMatch={(connection, controls) => (
-				<GameBoard
-					key={connection.initial.match}
-					online={connection}
-					controls={controls}
-				/>
-			)}
-		/>
-	) : (
-		<GameBoard openOnline={() => setOnline(true)} />
+	const [screen, setScreen] = useState<"home" | "local" | "online">("home");
+	const back = () => setScreen("home");
+	if (screen === "local") return <GameBoard back={back} />;
+	if (screen === "online")
+		return (
+			<OnlineLobby
+				back={back}
+				renderMatch={(connection, controls) => (
+					<GameBoard
+						key={connection.initial.match}
+						online={connection}
+						controls={controls}
+					/>
+				)}
+			/>
+		);
+	return (
+		<main className="game-menu">
+			<header>
+				<h1>ゲーム一覧</h1>
+			</header>
+			<section className="game-menu-card">
+				<h2>
+					<img src="/cat-mark.svg" alt="" />
+					どうぶつ戦車隊
+				</h2>
+				<div className="game-menu-actions">
+					<button type="button" onClick={() => setScreen("online")}>
+						オンライン対戦
+					</button>
+					<button type="button" onClick={() => setScreen("local")}>
+						ローカル対戦
+					</button>
+				</div>
+			</section>
+		</main>
 	);
 }
 
