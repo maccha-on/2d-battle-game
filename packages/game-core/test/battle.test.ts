@@ -27,9 +27,28 @@ it("左右の戦車が緩い坂を進み、補給された燃料分で止まる"
 	}
 });
 
+it("風車の草原の緩い坂は登れ、小山の急斜面では止まる", () => {
+	const initial = createBattle();
+	function driveFrom(x: number) {
+		let battle = {
+			...initial,
+			tanks: initial.tanks.map((tank, i) => (i === 0 ? { ...tank, x } : tank)),
+		};
+		for (let i = 0; i < 150; i++) battle = tick(battle, 1);
+		return battle.tanks[0];
+	}
+	expect(driveFrom(520)?.y).toBeLessThan(395);
+	const blocked = driveFrom(1600);
+	expect(blocked?.x).toBeGreaterThan(1600);
+	expect(blocked?.x).toBeLessThan(1650);
+	expect(blocked?.y).toBeGreaterThanOrEqual(396);
+});
+
 it("クリックでは撃たず、逆方向への引きで初速を上限まで上げる", () => {
 	const start = { x: 100, y: 200 };
 	expect(aimFromDrag(start, start)).toBeUndefined();
+	expect(aimFromDrag(start, { x: -50, y: 200 })?.power).toBe(0.5);
+	expect(aimFromDrag(start, { x: -200, y: 200 })?.power).toBe(1);
 	expect(aimFromDrag(start, { x: -200, y: 600 })).toEqual({
 		x: 0.6,
 		y: -0.8,
@@ -52,6 +71,7 @@ it("足元を撃つと穴ができ、落下してから次の手番になる", (
 	for (let i = 0; i < 150; i++) b = tick(b);
 	expect(b.tanks[0]?.y).toBeGreaterThan(440);
 	expect(b.active).toBe(1);
+	expect(b.tanks[0]?.turretAngle).toBe(Math.PI / 2);
 	expect(b.phase).toBe("move");
 });
 

@@ -135,7 +135,7 @@ canvas {
 .panel {
 	flex: none;
 	padding: 10px 16px 14px;
-	padding-inline: var(--map-inset, 16px);
+	padding-inline: calc(var(--map-inset, 16px) + 10px) var(--map-inset, 16px);
 	color: white;
 }
 .summary {
@@ -181,7 +181,6 @@ canvas {
 }
 .gauges,
 .buttons,
-.practice-record,
 .gauge {
 	display: flex;
 	align-items: center;
@@ -196,6 +195,22 @@ canvas {
 	gap: 6px;
 	line-height: 1;
 	white-space: nowrap;
+}
+.field-wind {
+	position: absolute;
+	top: 10px;
+	right: calc(var(--map-inset, 0px) + 10px);
+	z-index: 1;
+	padding: 8px 10px;
+	border-radius: 8px;
+	background: #203247;
+	color: #fff;
+	pointer-events: none;
+}
+@container (max-width: 560px) {
+	.field-wind {
+		top: 48px;
+	}
 }
 .wind-track {
 	position: relative;
@@ -357,11 +372,30 @@ canvas {
 	background: #e4e9ef;
 	color: #646d7a;
 }
-.practice-record {
-	gap: 24px;
+.game-menu {
+	max-width: 960px;
+}
+.game-menu-card {
+	max-width: 520px;
+	margin: 16px auto;
+	padding: 24px;
+	background: #fffdf7;
+}
+.game-menu-card h2,
+.game-menu-actions {
+	display: flex;
+	align-items: center;
 	flex-wrap: wrap;
-	margin: 0 0 12px;
-	color: #e4edf4;
+	gap: 12px;
+}
+.game-menu-card h2 {
+	margin: 0 0 20px;
+}
+.game-menu-card img {
+	width: 36px;
+}
+.game-menu-actions button:where(:first-child) {
+	background: #ffdc77;
 }
 .gauge {
 	gap: 8px;

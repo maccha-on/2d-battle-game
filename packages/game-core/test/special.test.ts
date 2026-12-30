@@ -14,6 +14,7 @@ import {
 	movingPlatform,
 	solid,
 	STEEL,
+	WIDTH,
 	skip,
 	tick,
 	type Battle,
@@ -34,10 +35,18 @@ it("履帯への命中は車体への直撃より低い爆風ダメージにな�
 			...b,
 			phase: "flight",
 			shell: { x: 1260, y, vx: 900, vy: 0 },
-		}).tanks[1]?.hp ?? 0;
-	expect(shootAt(380)).toBe(75);
-	expect(shootAt(393)).toBeGreaterThan(75);
-	expect(shootAt(393)).toBeLessThan(100);
+		});
+	const direct = shootAt(380);
+	const tread = shootAt(393);
+	expect(direct.tanks[1]?.hp).toBe(75);
+	expect(tread.tanks[1]?.hp).toBeGreaterThan(75);
+	expect(tread.tanks[1]?.hp).toBeLessThan(100);
+	expect(direct.events).toContainEqual(
+		expect.objectContaining({ kind: "impact", contact: "direct" }),
+	);
+	expect(tread.events).toContainEqual(
+		expect.objectContaining({ kind: "impact", contact: "ground" }),
+	);
 });
 
 it("場外へ落ちた射手を飛行中のワープ弾で復活させない", () => {
@@ -129,10 +138,10 @@ function land(b: Battle, x: number, y: number) {
 	});
 }
 it("鉄壁には着弾しても壁を削らない", () => {
-	const b = createBattle();
-	const hit = land(b, 1554, 344);
+	const b = createBattle("warp");
+	const hit = land(b, 1124, 680);
 	expect(hit.phase).toBe("settle");
-	expect(materialAt(hit.ground, 1554, 344)).toBe(STEEL);
+	expect(materialAt(hit.ground, 1124, 680)).toBe(STEEL);
 });
 
 it("氷の上では燃料がない状態でも滑り、逆入力で止まれない", () => {
@@ -200,9 +209,42 @@ it("イヌの掘削弾は通常弾より広く削る", () => {
 });
 it("ワープ弾は足場に移動し、地形を変えない", () => {
 	const b = chooseWeapon(createBattle(), 3);
-	const result = land(b, 852, 128);
-	expect(result.tanks[0]).toMatchObject({ x: 852, y: 128, hp: 100 });
+	const result = land(b, 540, 190);
+	expect(result.hit?.x).toBeCloseTo(540, 0);
+	expect(result.tanks[0]).toMatchObject({ ...result.hit, hp: 100 });
 	expect(result.ground).toBe(b.ground);
+});
+it("戦車幅より狭い鉄壁への着弾でもワープする", () => {
+	const b = chooseWeapon(createBattle("warp"), 3);
+	const result = land(b, 1124, 680);
+	expect(result.hit).toBeDefined();
+	expect(result.tanks[0]).toMatchObject({ ...result.hit, hp: 100 });
+	expect(result.notice).toBe("着弾地点へワープしました");
+});
+it("水没した足場へワープし、移動後に水没する", () => {
+	const b = chooseWeapon(createBattle(), 3);
+	b.tanks = b.tanks.map((tank, i) =>
+		i === 0 ? { ...tank, x: 540, y: 190 } : { ...tank, x: 1740, y: 210 },
+	);
+	b.water = 300;
+	const result = land(b, 396, 400);
+	expect(result.hit?.y).toBeGreaterThan(b.water);
+	expect(result.tanks[0]).toMatchObject({ ...result.hit, hp: 100 });
+	expect(tick(result).tanks[0]).toMatchObject({ hp: 0, elimination: "water" });
+});
+it("場外に出たワープ弾は射手を移動させない", () => {
+	const b = fire(endMove(chooseWeapon(createBattle(), 3)), {
+		x: 1,
+		y: 0,
+		power: 1,
+	});
+	const result = tick({
+		...b,
+		shell: { x: WIDTH - 1, y: 120, vx: 910, vy: 0 },
+	});
+	expect(result.tanks[0]).toEqual(b.tanks[0]);
+	expect(result.tanks[0]?.ammo[3]).toBe(0);
+	expect(result.notice).toBe("砲弾が場外に出ました");
 });
 it("遺跡のワープ弾を使っても減らない", () => {
 	const b = fire(endMove(chooseWeapon(createBattle("warp"), 3)), {

@@ -7,12 +7,13 @@ import {
 	START_X,
 	WIDTH,
 	columns,
+	canyonBridge,
 	ICE,
 	STEEL,
+	WOOD,
 	materialAt,
 	movingPlatform,
 	solid,
-	landable,
 	landingSites,
 	maps,
 	terrain,
@@ -43,6 +44,7 @@ export type Tank = Body & {
 	team?: Team;
 	minesLeft?: number;
 	slip?: Direction;
+	turretAngle?: number;
 	elimination?: EliminationReason;
 };
 export type Aim = Point & { power: number };
@@ -51,7 +53,13 @@ export type Direction = -1 | 0 | 1;
 export type Flight = Body & { owner: number; weapon: number };
 export type BattleEvent = { id: number } & (
 	| { kind: "shot" }
-	| { kind: "impact"; point: Point; effect: "blast" | "warp" }
+	| { kind: "impact"; point: Point; effect: "warp" }
+	| {
+			kind: "impact";
+			point: Point;
+			effect: "blast";
+			contact: "ground" | "direct" | "mine";
+	  }
 	| {
 			kind: "damage";
 			actor: number;
@@ -386,7 +394,7 @@ export function aimFromDrag(start: Point, end: Point): Aim | undefined {
 	const dy = start.y - end.y;
 	const length = Math.hypot(dx, dy);
 	if (!Number.isFinite(length) || length < 5) return;
-	return { x: dx / length, y: dy / length, power: Math.min(1, length / 150) };
+	return { x: dx / length, y: dy / length, power: Math.min(1, length / 300) };
 }
 
 export function airborne(b: Battle) {
@@ -538,6 +546,7 @@ export function fire(b: Battle, aim: Aim): Battle {
 					? tank
 					: {
 							...tank,
+							turretAngle: Math.atan2(aim.y, aim.x),
 							ammo: tank.ammo.map((n, j) => (j === b.weapon ? n - 1 : n)),
 						},
 			),
@@ -569,27 +578,12 @@ function impact(
 	}
 	if (!hit) return { ...result, notice: "砲弾が場外に出ました" };
 	if (b.weapon === 3) {
+		const { x, y } = hit;
+		if (x < 0 || x >= WIDTH || y < 0 || y >= HEIGHT)
+			return { ...result, notice: "砲弾が場外に出ました" };
 		result = addEvent(result, { kind: "impact", point: hit, effect: "warp" });
 		const shooter = b.tanks[b.active];
 		if (!shooter || !isAlive(shooter)) return { ...result, notice: "" };
-		const x = Math.round(hit.x);
-		const platform = movingPlatform(b.stage, b.platformStep);
-		const onPlatform =
-			platform &&
-			Math.abs(hit.y - platform.y) < CELL &&
-			x >= platform.x + TANK / 2 &&
-			x <= platform.x + platform.width - TANK / 2;
-		const y = onPlatform ? platform.y : Math.floor(hit.y / CELL) * CELL;
-		if (
-			!onPlatform &&
-			(!landable(b.ground, x, y) || solid(b.ground, x, y - CELL))
-		)
-			return {
-				...result,
-				notice: targetHit
-					? "標的に命中しました。ここにはワープできません"
-					: "ワープできない場所です",
-			};
 		return collect({
 			...result,
 			notice: "着弾地点へワープしました",
@@ -615,7 +609,12 @@ function blast(
 	const weapon = weapons[index] ?? weapons[0];
 	const multiplier =
 		!mine && b.tanks[owner]?.character === "strayCat" ? 1.2 : 1;
-	let next = addEvent(b, { kind: "impact", point: hit, effect: "blast" });
+	let next = addEvent(b, {
+		kind: "impact",
+		point: hit,
+		effect: "blast",
+		contact: mine ? "mine" : direct >= 0 ? "direct" : "ground",
+	});
 	const tanks = b.tanks.map((t, i) => {
 		if (!isAlive(t)) return t;
 		const dx = t.x - hit.x,
@@ -643,6 +642,7 @@ function blast(
 		};
 	});
 	let ground = b.ground;
+	let bridgeHit = false;
 	const radius = weapon.radius * TANK;
 	for (
 		let y = Math.max(0, Math.ceil((hit.y - radius) / CELL) * CELL);
@@ -656,8 +656,16 @@ function blast(
 		for (let x = left; x < right; x++) {
 			const cell = row + x;
 			if (!ground[cell] || ground[cell] === STEEL) continue;
+			bridgeHit ||= ground[cell] === WOOD;
 			if (ground === b.ground) ground = ground.slice();
 			ground[cell] = 0;
+		}
+	}
+	if (bridgeHit) {
+		const { left, right, top, bottom } = canyonBridge;
+		for (let y = top; y < bottom; y += CELL) {
+			const row = (y / CELL) * columns;
+			ground.fill(0, row + left / CELL, row + right / CELL);
 		}
 	}
 	return {

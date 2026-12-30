@@ -6,12 +6,20 @@ export const START_X = [396, 1284] as const;
 export const columns = WIDTH / CELL;
 export const SOIL = 1,
 	ICE = 2,
-	STEEL = 3;
+	STEEL = 3,
+	WOOD = 4;
+export const canyonBridge = {
+	left: 1060,
+	right: 1220,
+	top: 420,
+	bottom: 438,
+} as const;
 export type Point = { x: number; y: number };
 export const maps = {
-	meadow: { name: "風車の草原", hint: "空中・地上・地下", start: 400 },
-	sky: { name: "夕焼け群島", hint: "浮島と動く足場", start: 298 },
-	warp: { name: "星降る遺跡", hint: "ワープ弾 ∞・氷の床", start: 512 },
+	meadow: { name: "1. 風車の草原", start: 400 },
+	sky: { name: "2. 夕焼け群島", start: 298 },
+	warp: { name: "3. 星降る遺跡（ワープ弾∞）", start: 512 },
+	canyon: { name: "4. 木橋の渓谷", start: 420 },
 };
 export type Stage = keyof typeof maps;
 
@@ -25,11 +33,11 @@ export function solid(g: Uint8Array, x: number, y: number) {
 }
 
 export function movingPlatform(stage: Stage, step = 0) {
-	if (stage === "meadow") return;
 	const offset = Math.round(92 * Math.sin((step * Math.PI) / 480));
-	return stage === "sky"
-		? { x: 1918 + offset, y: 505, width: 124, height: 18 }
-		: { x: 1850, y: 505 + offset, width: 108, height: 18 };
+	if (stage === "sky")
+		return { x: 1918 + offset, y: 505, width: 124, height: 18 };
+	if (stage === "warp")
+		return { x: 1850, y: 505 + offset, width: 108, height: 18 };
 }
 
 export function terrain(stage: Stage) {
@@ -65,36 +73,26 @@ export function terrain(stage: Stage) {
 		}
 	}
 	if (stage === "meadow") {
-		for (let x = 0; x < WIDTH; x += CELL) {
-			const d = x < 840 ? x : Math.abs(1680 - x);
-			if (d < 730)
-				fill(
-					x,
-					400 - 23 * Math.sin((d - 396) / 86),
-					530 + 27 * Math.sin(d / 47),
-				);
-			if (x < 1680 && d > 758) fill(x, 426 + (840 - d) * 0.35, 504);
-			if (x < 940 || (x > 1060 && x < 2230))
-				fill(x, 811 + 36 * Math.cos(d / 94), HEIGHT);
-			if (x < 48) fill(x, 420, HEIGHT);
+		for (let x = 130; x < 2220; x += CELL) {
+			const edge = Math.min(x - 130, 2220 - x);
+			const ramp = Math.max(
+				0,
+				Math.min((x - 560) * 0.18, 38, (1130 - x) * 0.18),
+			);
+			const hill = Math.max(
+				0,
+				Math.min(70, (x - 1640) * 0.95, (1810 - x) * 0.95),
+			);
+			const top = 400 - ramp - hill + Math.max(0, 120 - edge) * 0.22;
+			fill(x, top, Math.min(550, top + 32 + edge * 0.42 + ramp + hill));
 		}
-		island(170, 232, 214, 60);
-		island(282, 104, 160, 37);
-		island(625, 234, 232, 51);
-		island(852, 128, 188, 40);
-		island(1060, 272, 186, 50);
-		island(1474, 172, 238, 53);
-		island(194, 618, 198, 38);
-		island(540, 690, 206, 40);
-		island(850, 635, 214, 54);
-		island(1220, 672, 228, 54);
-		island(1500, 595, 150, 48);
-		island(1850, 204, 226, 44);
-		island(2140, 322, 282, 64);
-		island(1980, 578, 292, 56);
-		island(2280, 680, 186, 44);
-		block(1550, 344, 20, 72, STEEL);
-		block(2088, 540, 18, 54, STEEL);
+		for (let x = 54; x < 2346; x += CELL) {
+			const edge = Math.min(x - 54, 2346 - x);
+			const top = 742 + 20 * Math.cos((x - 460) / 320);
+			fill(x, top, Math.min(HEIGHT, top + 48 + edge * 0.55));
+		}
+		island(540, 190, 248, 52);
+		island(1740, 210, 276, 56);
 	} else if (stage === "sky") {
 		for (const x of START_X) island(x, 298, 264, 56);
 		for (const x of [148, 710, 1010, 1516]) island(x, 138, 152, 39);
@@ -107,7 +105,7 @@ export function terrain(stage: Stage) {
 		island(2240, 510, 202, 54);
 		island(1935, 722, 224, 52);
 		island(2250, 797, 180, 35);
-	} else {
+	} else if (stage === "warp") {
 		for (const x of START_X) island(x, 512, 196, 120);
 		for (const x of [220, 670, 1010, 1460]) island(x, 334, 140, 90);
 		for (const x of [118, 490, 1188, 1562]) island(x, 152, 132, 74);
@@ -131,11 +129,30 @@ export function terrain(stage: Stage) {
 		] as const) {
 			for (let x = left; x < left + 24; x += CELL) fill(x, top, top + 200);
 		}
+	} else if (stage === "canyon") {
+		const { left, right, top, bottom } = canyonBridge;
+		for (let x = 170; x < left; x += CELL) {
+			const rise = Math.max(0, 54 - Math.abs(x - 755) * 0.26);
+			fill(x, top - rise, 550 + 26 * Math.cos(x / 122));
+		}
+		for (let x = right; x < 2200; x += CELL) {
+			const descent = Math.min(86, Math.max(0, x - 1390) * 0.17);
+			fill(x, top + descent, 556 + descent + 16 * Math.cos(x / 93));
+		}
+		block(left, top, right - left, bottom - top, WOOD);
+		for (let x = 54; x < 2324; x += CELL)
+			fill(x, 765 + 35 * Math.sin(x / 188) + 20 * Math.cos(x / 355), HEIGHT);
+		island(640, 232, 210, 48);
+		island(916, 142, 154, 42);
+		island(1720, 302, 236, 45);
+		island(2000, 188, 140, 35);
+		island(452, 620, 228, 38);
+		island(1488, 622, 164, 34);
 	}
 	return g;
 }
 
-// ワープ先には戦車の高さと接地幅がある場所だけを使う。
+// 初期配置・物資・ワープホールの候補には、戦車が接地できる場所を使う。
 export function landable(g: Uint8Array, x: number, y: number) {
 	if (x < TANK / 2 || x > WIDTH - TANK / 2 || !solid(g, x, y)) return false;
 	for (let dx = -20; dx <= 20; dx += CELL) {
