@@ -7,12 +7,12 @@ import {
 	START_X,
 	WIDTH,
 	columns,
-	canyonBridge,
+	woodenBridges,
 	ICE,
 	STEEL,
 	WOOD,
 	materialAt,
-	movingPlatform,
+	movingPlatforms,
 	solid,
 	landingSites,
 	maps,
@@ -405,9 +405,8 @@ export function airborne(b: Battle) {
 
 export function battleSolid(b: Battle, x: number, y: number) {
 	if (solid(b.ground, x, y)) return true;
-	const platform = movingPlatform(b.stage, b.platformStep);
-	return Boolean(
-		platform &&
+	return movingPlatforms(b.stage, b.platformStep).some(
+		(platform) =>
 			x >= platform.x &&
 			x < platform.x + platform.width &&
 			y >= platform.y &&
@@ -420,21 +419,21 @@ export function onIce(b: Battle, t: Tank) {
 }
 
 function advancePlatform(b: Battle): Battle {
-	const platform = movingPlatform(b.stage, b.platformStep);
-	if (!platform) return b;
+	const platforms = movingPlatforms(b.stage, b.platformStep);
+	if (!platforms.length) return b;
 	const platformStep = ((b.platformStep ?? 0) + 1) % 960;
-	const next = movingPlatform(b.stage, platformStep);
-	if (!next) return b;
-	const dx = next.x - platform.x,
-		dy = next.y - platform.y;
-	if (!dx && !dy) return { ...b, platformStep };
+	const nextPlatforms = movingPlatforms(b.stage, platformStep);
 	const tanks = b.tanks.map((t) => {
-		if (!isAlive(t) || t.x < platform.x || t.x >= platform.x + platform.width)
-			return t;
-		if (t.vy === 0 && t.y >= platform.y && t.y < platform.y + 2)
-			return { ...t, x: t.x + dx, y: next.y };
-		if (dy < 0 && t.y >= next.y && t.y < platform.y && t.vy >= 0)
-			return { ...t, y: next.y, vy: 0 };
+		if (!isAlive(t)) return t;
+		for (const [index, platform] of platforms.entries()) {
+			const next = nextPlatforms[index];
+			if (!next || t.x < platform.x || t.x >= platform.x + platform.width)
+				continue;
+			if (t.vy === 0 && t.y >= platform.y && t.y < platform.y + CELL)
+				return { ...t, x: t.x + next.x - platform.x, y: next.y };
+			if (next.y < platform.y && t.y >= next.y && t.y < platform.y && t.vy >= 0)
+				return { ...t, y: next.y, vy: 0 };
+		}
 		return t;
 	});
 	return { ...b, platformStep, tanks };
@@ -642,7 +641,8 @@ function blast(
 		};
 	});
 	let ground = b.ground;
-	let bridgeHit = false;
+	const bridges = woodenBridges[b.stage];
+	const damagedBridges = new Set<(typeof bridges)[number]>();
 	const radius = weapon.radius * TANK;
 	for (
 		let y = Math.max(0, Math.ceil((hit.y - radius) / CELL) * CELL);
@@ -656,13 +656,21 @@ function blast(
 		for (let x = left; x < right; x++) {
 			const cell = row + x;
 			if (!ground[cell] || ground[cell] === STEEL) continue;
-			bridgeHit ||= ground[cell] === WOOD;
+			if (ground[cell] === WOOD) {
+				const bridge = bridges.find(
+					(b) =>
+						x * CELL >= b.left &&
+						x * CELL < b.right &&
+						y >= b.top &&
+						y < b.bottom,
+				);
+				if (bridge) damagedBridges.add(bridge);
+			}
 			if (ground === b.ground) ground = ground.slice();
 			ground[cell] = 0;
 		}
 	}
-	if (bridgeHit) {
-		const { left, right, top, bottom } = canyonBridge;
+	for (const { left, right, top, bottom } of damagedBridges) {
 		for (let y = top; y < bottom; y += CELL) {
 			const row = (y / CELL) * columns;
 			ground.fill(0, row + left / CELL, row + right / CELL);

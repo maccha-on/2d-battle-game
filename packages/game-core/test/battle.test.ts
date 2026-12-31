@@ -81,7 +81,7 @@ it("上向きに撃った弾は重力で下降し、場外なら地形は不変"
 	expect(shot.shell?.vy).toBeLessThan(0);
 	for (let i = 0; i < 90; i++) shot = tick(shot);
 	expect(shot.shell?.vy).toBeGreaterThan(0);
-	let miss = fire(b, { x: -0.6, y: -0.8, power: 1 });
+	let miss = fire(b, { x: -1, y: 0, power: 1 });
 	for (let i = 0; i < 100; i++) miss = tick(miss);
 	expect(miss.shell).toBeUndefined();
 	expect(miss.ground).toBe(b.ground);

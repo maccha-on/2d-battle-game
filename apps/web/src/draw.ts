@@ -10,7 +10,7 @@ import {
 	TANK,
 	TARGET_RADIUS,
 	materialAt,
-	movingPlatform,
+	movingPlatforms,
 	solid,
 	terrain,
 	type Aim,
@@ -241,7 +241,7 @@ function landscape(c: Ctx, b: Battle, original: Uint8Array) {
 							? "#e1e8ec"
 							: (x + y) % 22 < 4
 								? "#a4b1c6"
-								: "#697890"
+								: "#44546e"
 						: layer < 4
 							? "#ecfdff"
 							: (x + y) % 28 < 6
@@ -514,8 +514,7 @@ export function renderer(
 			c.stroke();
 			c.restore();
 		}
-		const platform = movingPlatform(b.stage, b.platformStep);
-		if (platform) {
+		for (const platform of movingPlatforms(b.stage, b.platformStep)) {
 			const { x, y, width, height } = platform;
 			box(c, x, y, width, height, 3, "#697890", 2);
 			box(c, x + 2, y + 1, width - 4, 4, 1, "#e1e8ec");
