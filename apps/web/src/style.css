@@ -135,7 +135,7 @@ canvas {
 .panel {
 	flex: none;
 	padding: 10px 16px 14px;
-	padding-inline: calc(var(--map-inset, 16px) + 10px) var(--map-inset, 16px);
+	padding-inline: calc(var(--map-inset, 0px) + 16px) var(--map-inset, 16px);
 	color: white;
 }
 .summary {

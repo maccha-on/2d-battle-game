@@ -164,7 +164,7 @@ export function OnlineLobby({
 			!window.confirm(
 				event === "forfeit"
 					? "この試合をギブアップしますか？"
-					: "対戦中の部屋から退室しますか？",
+					: "対戦中のルームを退出しますか？",
 			)
 		)
 			return;
@@ -247,7 +247,7 @@ export function OnlineLobby({
 					disabled={pending}
 					onClick={() => manage("leave")}
 				>
-					退室
+					ルームを退出
 				</button>
 				{message && <span role="status">{message}</span>}
 			</>,
