@@ -2,6 +2,8 @@ import { expect, it } from "vitest";
 import {
 	airborne,
 	aimFromDrag,
+	CELL,
+	columns,
 	createBattle,
 	endMove,
 	fire,
@@ -9,6 +11,7 @@ import {
 	movementRange,
 	skip,
 	solid,
+	STEEL,
 	TANK,
 	tick,
 } from "../src/index.js";
@@ -42,6 +45,29 @@ it("風車の草原の緩い坂は登れ、小山の急斜面では止まる", (
 	expect(blocked?.x).toBeGreaterThan(1600);
 	expect(blocked?.x).toBeLessThan(1650);
 	expect(blocked?.y).toBeGreaterThanOrEqual(396);
+});
+
+it.each([1, -1] as const)("小さな坂を方向 %i から登れて鉄壁で止まる", (dir) => {
+	let battle = createBattle();
+	const start = 396;
+	const ground = battle.ground.slice();
+	for (let x = start - 120; x <= start + 120; x += CELL) {
+		const distance = (x - start) * dir;
+		const rise = Math.min(24, Math.max(0, distance - 20) * 0.6);
+		const surface = Math.round((400 - rise) / CELL);
+		for (let row = 320 / CELL; row < 460 / CELL; row++)
+			ground[row * columns + x / CELL] = row >= surface ? 1 : 0;
+		if (distance >= 80 && distance < 100) {
+			for (let row = 320 / CELL; row < surface; row++)
+				ground[row * columns + x / CELL] = STEEL;
+		}
+	}
+	battle = { ...battle, ground, items: [] };
+	for (let i = 0; i < 100; i++) battle = tick(battle, dir);
+	const tank = battle.tanks[0];
+	expect(tank?.y).toBe(376);
+	expect(((tank?.x ?? start) - start) * dir).toBeGreaterThan(60);
+	expect(((tank?.x ?? start) - start) * dir).toBeLessThan(80);
 });
 
 it("クリックでは撃たず、逆方向への引きで初速を上限まで上げる", () => {

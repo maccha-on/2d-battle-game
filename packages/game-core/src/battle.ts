@@ -904,7 +904,7 @@ export function moveGroup(
 			if (dx) {
 				// 格子の段差を含め、前方8pxの高低差で登坂を判定する。
 				const ahead = nx + heading * 8;
-				if (!battleSolid(b, ahead, y - 6) && !battleSolid(b, nx, y - 4)) {
+				if (!battleSolid(b, ahead, y - 8) && !battleSolid(b, nx, y - 4)) {
 					if (battleSolid(b, nx, y - 1)) y -= CELL;
 					if (!battleSolid(b, nx, y) && battleSolid(b, nx, y + CELL)) y += CELL;
 					x = nx;

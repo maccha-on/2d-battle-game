@@ -21,6 +21,10 @@ import {
 } from "@game-2d-tank/game-core";
 
 type Ctx = CanvasRenderingContext2D;
+export function aimDotCount(power: number) {
+	return 1 + Math.max(1, Math.ceil(power * 4));
+}
+
 const ink = "#203247";
 const colors = [
 	"#087bb6",
@@ -366,7 +370,10 @@ function tank(
 	);
 	box(c, 8, -5, 33, 10, 3, color, 3);
 	box(c, 34, -7, 10, 14, 3, light, 3);
-	if (aim) for (let j = 0; j < 5; j++) dot(c, 53 + j * 10, 0, 3, "#fff");
+	if (aim) {
+		const count = aimDotCount(aim.power);
+		for (let j = 0; j < count; j++) dot(c, 53 + j * 10, 0, 3, "#fff");
+	}
 	c.restore();
 	const face =
 		t.character === "strayCat"
