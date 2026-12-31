@@ -604,6 +604,12 @@ function WindIndicator({ level }: { level: number }) {
 			<span className="wind-track" aria-hidden="true">
 				<span
 					className="wind-fill"
+					data-direction={
+						level === 0 ? undefined : level < 0 ? "left" : "right"
+					}
+					data-strength={
+						strength <= 3 ? "low" : strength <= 5 ? "medium" : "high"
+					}
 					style={{
 						width: `${(strength / MAX_WIND_LEVEL) * 50}%`,
 						...(level < 0 ? { right: "50%" } : { left: "50%" }),
@@ -813,9 +819,6 @@ function GameBoard({
 			</header>
 			<section>
 				<div className="field">
-					<div className="field-wind">
-						<WindIndicator level={b.wind} />
-					</div>
 					{online && !result && !replay && b.phase === "move" && (
 						<div
 							className={`turn-chip ${yourTurn && (seconds ?? 20) <= 5 ? "urgent" : ""}`}
@@ -861,6 +864,7 @@ function GameBoard({
 					<div className="gauges">
 						<Gauge label="燃料" value={fuel} maximum={b.fuel} />
 						<Gauge label="弾速" value={aim?.power ?? 0} maximum={1} speed />
+						<WindIndicator level={b.wind} />
 					</div>
 					<div className="buttons">
 						{weapons.map((w, i) => {

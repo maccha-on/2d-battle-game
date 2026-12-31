@@ -11,7 +11,7 @@ import {
 	HEIGHT,
 	ICE,
 	materialAt,
-	movingPlatform,
+	movingPlatforms,
 	solid,
 	STEEL,
 	WIDTH,
@@ -145,38 +145,55 @@ it("鉄壁には着弾しても壁を削らない", () => {
 });
 
 it("氷の上では燃料がない状態でも滑り、逆入力で止まれない", () => {
-	const b = createBattle("warp");
+	const b = flatBattle();
 	const player = b.tanks[0];
 	if (!player) throw new Error("戦車がありません");
-	b.tanks[0] = { ...player, x: 2100, y: 516, slip: 1 };
+	const row = (player.y / CELL) * columns;
+	b.ground.fill(ICE, row, row + columns);
+	b.tanks[0] = { ...player, slip: 1 };
 	b.fuel = 0;
-	expect(materialAt(b.ground, 2100, 516)).toBe(ICE);
 	const after = tick(b, -1);
-	expect(after.tanks[0]?.x).toBeGreaterThan(2100);
+	expect(after.tanks[0]?.x).toBeGreaterThan(player.x);
 	expect(after.travel).toBe(0);
 });
 
-it.each(["sky", "warp"] as const)(
-	"%s の可動足場は着弾後に戦車を運ぶ",
-	(stage) => {
-		const b = createBattle(stage);
-		const platform = movingPlatform(stage);
+it.each([
+	["sky", 0],
+	["sky", 1],
+	["warp", 0],
+] as const)("%s の可動足場 %i は着弾後に戦車を運ぶ", (stage, index) => {
+	const b = createBattle(stage);
+	const platform = movingPlatforms(stage)[index];
+	const player = b.tanks[0];
+	if (!platform || !player) throw new Error("足場か戦車がありません");
+	b.tanks[0] = { ...player, x: platform.x + 40, y: platform.y };
+	expect(airborne(b)).toBe(false);
+	const first = tick({ ...b, phase: "settle", delay: 0.85 });
+	const after = tick(first);
+	const next = movingPlatforms(stage, after.platformStep)[index];
+	expect(next).not.toEqual(platform);
+	expect(after.tanks[0]).toMatchObject({
+		x: (next?.x ?? 0) + 40,
+		y: next?.y,
+		vy: 0,
+	});
+	expect(after.ground).toBe(b.ground);
+});
+it.each([
+	[0, 2016, 328],
+	[1, 684, 380],
+] as const)("群島で島の端から鉄の足場 %i へ降りられる", (index, x, y) => {
+	for (const platformStep of [240, 720]) {
+		let b = createBattle("sky");
 		const player = b.tanks[0];
-		if (!platform || !player) throw new Error("足場か戦車がありません");
-		b.tanks[0] = { ...player, x: platform.x + 40, y: platform.y };
-		expect(airborne(b)).toBe(false);
-		const first = tick({ ...b, phase: "settle", delay: 0.85 });
-		const after = tick(first);
-		const next = movingPlatform(stage, after.platformStep);
-		expect(next).not.toEqual(platform);
-		expect(after.tanks[0]).toMatchObject({
-			x: (next?.x ?? 0) + 40,
-			y: next?.y,
-			vy: 0,
-		});
-		expect(after.ground).toBe(b.ground);
-	},
-);
+		const platform = movingPlatforms("sky", platformStep)[index];
+		if (!player || !platform) throw new Error("足場か戦車がありません");
+		b.platformStep = platformStep;
+		b.tanks[0] = { ...player, x, y };
+		for (let i = 0; i < 150; i++) b = tick(b, b.tanks[0]?.y === y ? -1 : 0);
+		expect(b.tanks[0]).toMatchObject({ y: platform.y, vy: 0 });
+	}
+});
 it("照準の取消後は残り燃料で移動を続ける", () => {
 	const b = tick(createBattle(), 1);
 	expect(tick(cancelAim(endMove(b)), 1).travel).toBe(2);
@@ -209,7 +226,7 @@ it("イヌの掘削弾は通常弾より広く削る", () => {
 });
 it("ワープ弾は足場に移動し、地形を変えない", () => {
 	const b = chooseWeapon(createBattle(), 3);
-	const result = land(b, 540, 190);
+	const result = land(b, 540, 140);
 	expect(result.hit?.x).toBeCloseTo(540, 0);
 	expect(result.tanks[0]).toMatchObject({ ...result.hit, hp: 100 });
 	expect(result.ground).toBe(b.ground);
