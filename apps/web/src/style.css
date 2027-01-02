@@ -134,13 +134,15 @@ canvas {
 }
 .panel {
 	flex: none;
-	padding: 10px 16px 14px;
-	padding-inline: calc(var(--map-inset, 0px) + 16px) var(--map-inset, 16px);
+	/* 縦が短い画面では戦場の左右の余白も使い、地雷と予約ボタンまで一列に収める。 */
+	width: min(100%, max(1050px, 100% - 2 * var(--map-inset, 0px)));
+	margin-inline: auto;
+	padding: 8px 16px 10px;
 	color: white;
 }
 .summary {
 	white-space: nowrap;
-	margin-top: 10px;
+	margin-top: 13px;
 	padding-block: 4px;
 	line-height: 1.5;
 	gap: 16px;
@@ -187,7 +189,12 @@ canvas {
 }
 .gauges {
 	gap: 24px;
-	margin: 9px 0 12px;
+	margin: 5px 0 15px;
+}
+.gauge-track, .wind-track {
+	height: 18px;
+	border-radius: 6px;
+	background: #465c75;
 }
 .wind {
 	display: inline-flex;
@@ -198,10 +205,15 @@ canvas {
 }
 .wind-track {
 	position: relative;
-	width: min(13vw, 130px);
-	height: 14px;
-	border-radius: 6px;
-	background: #465c75;
+	width: min(17vw, 180px);
+}
+.wind-track::before {
+	content: "";
+	position: absolute;
+	inset: 0;
+	border-radius: inherit;
+	background: linear-gradient(to left, #91a6ba 1px, transparent 1px) 0 0 / 12.5% 100%;
+	clip-path: inset(0 1px);
 }
 .wind-track::after {
 	content: "";
@@ -232,33 +244,21 @@ canvas {
 	.wind-fill {
 		transition: background-color 180ms ease-out;
 	}
-	.wind-fill[data-direction="left"] {
-		--wind-sweep-start: 100%;
-		--wind-sweep-end: 0%;
-	}
-	.wind-fill[data-direction]::after {
-		content: "";
+	.wind-fill > span {
 		position: absolute;
 		inset-block: 2px;
-		width: clamp(3px, 30%, 12px);
+		width: clamp(5px, 40%, 11px);
 		background: linear-gradient(90deg, transparent, #fff, transparent);
 		transform: translateX(-50%);
-		animation: wind-sweep 2s linear infinite;
+		animation: wind-sweep linear infinite;
+	}
+	.wind-fill[data-direction="left"] > span {
+		animation-direction: reverse;
 	}
 	@keyframes wind-sweep {
-		0% {
-			left: var(--wind-sweep-start, 0%);
-			opacity: 0;
-		}
-		8%,
-		42% {
-			opacity: 0.78;
-		}
-		50%,
-		100% {
-			left: var(--wind-sweep-end, 100%);
-			opacity: 0;
-		}
+		0% { left: 0; opacity: 0; }
+		10%, 90% { opacity: 0.88; }
+		100% { left: 100%; opacity: 0; }
 	}
 }
 .lobby-card {
@@ -428,7 +428,7 @@ canvas {
 	width: min(24vw, 240px);
 }
 .gauge-space.speed-space {
-	width: min(15vw, 150px);
+	width: min(19vw, 200px);
 }
 .gauge strong {
 	min-width: 3ch;
@@ -438,15 +438,8 @@ canvas {
 	position: relative;
 	display: block;
 	appearance: none;
-	height: 14px;
-	border-radius: 6px;
 	border: 0;
 	overflow: hidden;
-	background:
-		linear-gradient(#8295a9, #8295a9) 25% / 1px 100% no-repeat,
-		linear-gradient(#8295a9, #8295a9) 50% / 1px 100% no-repeat,
-		linear-gradient(#8295a9, #8295a9) 75% / 1px 100% no-repeat,
-		#465c75;
 }
 .gauge-track meter {
 	position: absolute;
@@ -459,14 +452,17 @@ canvas {
 	background: #76e2ae;
 }
 .speed .gauge-fill {
-	background: linear-gradient(90deg, #ffe580, #ff9a38);
+	background: linear-gradient(90deg, #ffe580 50%, #ffab53 50%);
 }
 .buttons {
+	align-items: stretch;
 	gap: 8px;
 	flex-wrap: wrap;
 }
 .buttons button {
-	padding: 4px 9px;
+	flex: none;
+	min-width: max-content;
+	padding: 6px 10px;
 	justify-content: center;
 	gap: 6px;
 	min-height: 36px;
@@ -474,6 +470,7 @@ canvas {
 	box-shadow: 0 3px #101b27;
 }
 .item-icon {
+	width: 26px;
 	flex: 0 0 26px;
 	height: 26px;
 	background: url("/battle-items.png") no-repeat 0 0 / 500% 300%;
@@ -503,7 +500,7 @@ kbd {
 	color: white;
 	background: #445971;
 	width: auto;
-	padding: 4px 18px;
+	padding-inline: 18px;
 }
 button:enabled:hover {
 	filter: brightness(0.94);

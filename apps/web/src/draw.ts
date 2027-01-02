@@ -548,6 +548,50 @@ function playerLabels(
 
 const supplyColumns = { 回復: 0, 燃料: 1, 特殊弾: 2, ワープホール: 3 };
 
+export function windMotion(level: number) {
+	const strength = Math.abs(level);
+	return {
+		bars: Math.ceil(strength / 2),
+		duration: 1400 - 100 * strength,
+		interval: 5400 - 425 * strength,
+		distance: Math.sign(level) * (140 + 35 * strength),
+	};
+}
+
+// 風の演出はブラウザだけで抽選し、対戦の乱数と切り離す。
+function gustOrigin(b: Battle, distance: number) {
+	for (let attempt = 0; attempt < 12; attempt++) {
+		const left = 80 + Math.random() * (WIDTH - Math.abs(distance) - 160);
+		const y = 90 + Math.random() * (HEIGHT - 200);
+		let clear = true;
+		for (let x = left - 70; clear && x <= left + Math.abs(distance) + 70; x += CELL) {
+			for (let row = y - 16; row <= y + 16; row += CELL) {
+				if (solid(b.ground, x, row)) {
+					clear = false;
+					break;
+				}
+			}
+		}
+		if (clear) return { x: distance < 0 ? left - distance : left, y };
+	}
+}
+
+function drawGust(c: Ctx, origin: Point, level: number, progress: number) {
+	const { distance } = windMotion(level);
+	c.save();
+	c.translate(origin.x + distance * progress, origin.y);
+	c.globalAlpha = 0.55 * Math.sin(Math.PI * progress);
+	const fade = c.createLinearGradient(-55, 0, 55, 0);
+	fade.addColorStop(0, "#ffffff00");
+	fade.addColorStop(0.5, "#ffffff");
+	fade.addColorStop(1, "#ffffff00");
+	c.fillStyle = fade;
+	c.fillRect(-55, -2, 110, 4);
+	if (Math.abs(level) >= 4) c.fillRect(-36, -14, 50, 3);
+	if (Math.abs(level) >= 7) c.fillRect(-14, 11, 58, 3);
+	c.restore();
+}
+
 export function renderer(
 	canvas: HTMLCanvasElement,
 	names: readonly string[],
@@ -577,8 +621,36 @@ export function renderer(
 	let original: Uint8Array;
 	const impactTimes = new Map<number, number>();
 	let previousId = 0;
-	return (b: Battle, aim?: Aim, trail: Point[] = []) => {
+	const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+	let gust: Point | undefined;
+	let wind = 0, nextGust = 0, started = 0, lastFrame = 0, progress = 0;
+	// 静止中は風が見えている間だけ、最大30fpsで再描画する。
+	function stepWind(b: Battle, now: number, finished: boolean) {
+		const level = reduced.matches || finished || b.phase === "out" ? 0 : b.wind;
+		if (level !== wind || b.stage !== originalStage) {
+			wind = level;
+			nextGust = now + 700;
+			const clear = !!gust;
+			gust = undefined;
+			return clear;
+		}
+		if (!wind || now - lastFrame < 1000 / 30) return false;
+		if (!gust) {
+			if (now < nextGust) return false;
+			const motion = windMotion(wind);
+			nextGust = now + motion.interval;
+			gust = gustOrigin(b, motion.distance);
+			if (!gust) return false;
+			started = now;
+		}
+		lastFrame = now;
+		progress = (now - started) / 1000;
+		if (progress >= 1) gust = undefined;
+		return true;
+	}
+	const draw = (b: Battle, aim?: Aim, trail: Point[] = []) => {
 		if (originalStage !== b.stage) {
+			gust = undefined;
 			original = terrain(b.stage);
 			originalStage = b.stage;
 			last = undefined;
@@ -588,6 +660,7 @@ export function renderer(
 			last = b.ground;
 		}
 		c.drawImage(bg, 0, 0, WIDTH, HEIGHT);
+		if (gust && wind === b.wind && b.phase !== "out") drawGust(c, gust, wind, progress);
 		if (b.stage === "meadow") {
 			c.save();
 			c.strokeStyle = "#ffc660";
@@ -719,4 +792,5 @@ export function renderer(
 			if (!b.events?.some((event) => event.id === id)) impactTimes.delete(id);
 		playerLabels(c, b, canvas.clientWidth / WIDTH || 1, names);
 	};
+	return { draw, stepWind };
 }
