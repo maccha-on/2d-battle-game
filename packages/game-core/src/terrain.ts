@@ -32,6 +32,7 @@ export const woodenBridges = {
 	warp: [],
 	ship: [],
 	mine: [],
+	rain: [],
 };
 export type Point = { x: number; y: number };
 type PointPair = readonly [x: number, y: number];
@@ -42,6 +43,7 @@ export const maps = {
 	canyon: { name: "4. 木橋の渓谷", start: 420 },
 	ship: { name: "5. 沈みゆく海賊船（ワープ弾 ×3）", start: 640 },
 	mine: { name: "6. モグラの炭鉱", start: 308 },
+	rain: { name: "7. 爆弾の雨", start: 740 },
 };
 export type Stage = keyof typeof maps;
 
@@ -61,7 +63,7 @@ export const mineShafts = [
 ] as const;
 
 export function floodStart(stage: Stage) {
-	if (stage === "mine") return Infinity;
+	if (stage === "mine" || stage === "rain") return Infinity;
 	return stage === "ship" ? 5 : 10;
 }
 
@@ -436,6 +438,24 @@ export function terrain(stage: Stage) {
 		island(516, 762, 166, 42);
 		island(1196, 746, 160, 46);
 		island(1812, 810, 174, 42);
+	} else if (stage === "rain") {
+		// 谷底から丘の下へ逃げ込めるよう、坑道の床を両端の斜面につなぐ。
+		ridge([
+			[0, 860], [162, 916], [302, 740], [480, 740], [682, 916],
+			[790, 962], [966, 884], [1110, 788], [1210, 740], [1370, 740],
+			[1560, 822], [1690, 940], [1790, 940], [1950, 768], [2040, 768],
+			[2230, 940], [WIDTH, 888],
+		]);
+		block(162, 842, 520, 74, 0);
+		block(1790, 860, 440, 80, 0);
+		block(740, 684, 178, 20, STEEL);
+		block(1530, 594, 164, 20, STEEL);
+		island(224, 476, 290, 44);
+		island(582, 340, 246, 50);
+		island(1100, 490, 374, 54);
+		island(1450, 290, 244, 44);
+		island(1974, 426, 336, 58);
+		island(2270, 606, 192, 40);
 	} else if (stage === "mine") {
 		g.fill(SOIL);
 		for (const { floor, ledges } of mineLevels) {

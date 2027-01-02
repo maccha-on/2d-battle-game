@@ -693,7 +693,7 @@ function GameBoard({
 			return [
 				{
 					id: event.id,
-					text: `${playerNames[event.actor]}の${event.barrel ? "火薬樽への直撃" : event.mine ? "地雷" : weapons[event.weapon]?.name} → ${playerNames[event.target]} −${event.amount} HP`,
+					text: `${event.actor === null ? "爆弾の雨" : `${playerNames[event.actor]}の${event.barrel ? "火薬樽への直撃" : event.mine ? "地雷" : weapons[event.weapon]?.name}`} → ${playerNames[event.target]} −${event.amount} HP`,
 				},
 			];
 		if (event.kind === "item")
@@ -725,6 +725,7 @@ function GameBoard({
 			: undefined);
 	const prompt = result
 		? `${winner ? `${winner.name}さんの勝ちです` : result.winnerTeam ? `${result.winnerTeam === "red" ? "赤" : "青"}チームの勝ちです` : "引き分けです"}${resultReason ? `（${resultReason}）` : ""}`
+		: b.rain?.y !== undefined && b.phase === "settle" ? b.notice
 		: replay
 			? "予約した行動を再生しています"
 			: planning && locked
@@ -789,7 +790,8 @@ function GameBoard({
 						</select>
 					)}
 					{!online && b.stage === "mine" && <span>火薬樽を毎ラウンド補充</span>}
-					{!online && b.stage !== "mine" && (
+					{!online && b.stage === "rain" && <span>毎ラウンド終了時に火薬樽が1〜5個降ります</span>}
+					{!online && b.stage !== "mine" && b.stage !== "rain" && (
 						<label>
 							<input type="checkbox" checked={b.barrelSupplies ?? false}
 								onChange={(e) => actions.current.setBarrelSupplies(e.target.checked)} />
@@ -815,7 +817,8 @@ function GameBoard({
 							</ul>
 							<p>
 								物資は回復・燃料・特殊弾・ワープホールです。
-								{b.stage === "mine" ? "炭鉱は水位が上がらず、毎ラウンド火薬樽が補充されます。" : "水面の点線は次の水位を示します。"}
+								{b.stage === "rain" ? "赤い警告マークの下に火薬樽が降り、戦車や地形に当たると爆発します。"
+									: b.stage === "mine" ? "炭鉱は水位が上がらず、毎ラウンド火薬樽が補充されます。" : "水面の点線は次の水位を示します。"}
 							</p>
 						</div>
 					</details>

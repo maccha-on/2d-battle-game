@@ -181,7 +181,7 @@ function landscape(c: Ctx, b: Battle, original: Uint8Array) {
 	const sky = c.createLinearGradient(0, 0, 0, HEIGHT);
 	sky.addColorStop(
 		0,
-		night ? "#1c2354" : sunset ? "#f18185" : canyon ? "#9ed8ee" : "#6bd2fa",
+		stage === "rain" ? "#47517e" : night ? "#1c2354" : sunset ? "#f18185" : canyon ? "#9ed8ee" : "#6bd2fa",
 	);
 	sky.addColorStop(
 		1,
@@ -200,10 +200,12 @@ function landscape(c: Ctx, b: Battle, original: Uint8Array) {
 				i % 3 === 0 ? 2 : 1,
 				"#fbefff",
 			);
-	dot(c, 908, 92, 67, "#ffffff44");
-	dot(c, 908, 92, 49, "#fff5ae");
+	if (stage !== "rain") {
+		dot(c, 908, 92, 67, "#ffffff44");
+		dot(c, 908, 92, 49, "#fff5ae");
+	}
 	if (night) dot(c, 925, 80, 45, "#302d62");
-	if (!night && stage !== "ship")
+	if (!night && stage !== "ship" && stage !== "rain")
 		for (const [x, y, k] of [
 			[55, 92, 1],
 			[329, 44, 0.6],
@@ -278,6 +280,20 @@ function landscape(c: Ctx, b: Battle, original: Uint8Array) {
 			dot(c, 0, 0, 5, ink);
 			c.restore();
 		}
+	} else if (stage === "rain") {
+		for (let i = 0; i < 18; i++) {
+			const x = i * 76;
+			dot(c, x, 10 + Math.sin(i * 1.7) * 22, 78, "#999fbe");
+			dot(c, x, -18 + Math.cos(i * 1.7) * 24, 74, "#565e85");
+		}
+		for (const x of [290, 824]) {
+			c.save();
+			c.translate(x, 72);
+			path(c, "M0 0L-42 86L-8 77L-36 158L30 54L-4 62L26 0Z", "#fff5bd");
+			c.restore();
+		}
+		path(c, "M0 406L134 294L245 359L365 260L592 445L690 315L810 397L1040 230L1200 344V740H0Z", "#888fb0");
+		path(c, "M0 464L230 364L426 472L600 334L780 458L994 356L1200 464V740H0Z", "#687891");
 	} else if (stage === "ship") {
 		c.scale(1200 / WIDTH, 740 / HEIGHT);
 		shipBackdrop(c);
@@ -314,6 +330,21 @@ function landscape(c: Ctx, b: Battle, original: Uint8Array) {
 	if (stage === "mine") mineBackdrop(c);
 	c.fillStyle = stage === "mine" ? "#d5ceee33" : night ? "#dcd7fb66" : "#fff7e873";
 	c.fillRect(0, 0, WIDTH, HEIGHT);
+	if (stage === "rain") {
+		// 坑道の奥に薄い支柱を描き、頭上の土がなくなった場所では消す。
+		for (const [center, roof, floor] of [[396, 842, 916], [1996, 860, 940]] as const) {
+			for (const x of [center - 66, center + 66]) {
+				if (!solid(ground, x, roof - CELL) || !solid(ground, x, floor)) continue;
+				c.save();
+				c.translate(x, roof);
+				box(c, -9, 0, 18, floor - roof, 1, "#93848b");
+				path(c, "M-38 0H38L0 38Z", "#93848b");
+				box(c, -44, 0, 88, 9, 2, "#766e80");
+				dot(c, 0, 14, 4, "#ffe6a0");
+				c.restore();
+			}
+		}
+	}
 	for (let x = 0; x < WIDTH; x += CELL) {
 		let depth = 0;
 		for (let y = 0; y < HEIGHT; y += CELL) {
@@ -652,6 +683,29 @@ export function renderer(
 			last = b.ground;
 		}
 		c.drawImage(bg, 0, 0, WIDTH, HEIGHT);
+		if (b.rain && b.phase !== "out") {
+			const markers: number[] = [];
+			for (const x of [...b.rain.xs].sort((a, b) => a - b)) {
+				c.save();
+				c.translate(x, 0);
+				if (b.rain.y === undefined) {
+					const markerX = Math.min(WIDTH - 36, Math.max(36, x));
+					let level = 0;
+					while (markerX - (markers[level] ?? -Infinity) < 70) level++;
+					markers[level] = markerX;
+					c.translate(markerX - x, level * 68);
+					path(c, "M-32 16H32L32 50L0 82L-32 50Z", "#fff6d5", 3);
+					path(c, "M-27 21H27V48L0 75L-27 48Z", "#d32837");
+					box(c, -4, 28, 8, 21, 3, "#fff");
+					dot(c, 0, 57, 4, "#fff");
+				} else {
+					c.translate(0, b.rain.y - 20);
+					c.rotate(b.rain.y / 95);
+					if (!sprite(2, 2, 0, 0, 44)) box(c, -16, -20, 32, 40, 7, "#ad672b", 3);
+				}
+				c.restore();
+			}
+		}
 		if (b.stage === "meadow") {
 			c.save();
 			c.strokeStyle = "#ffc660";

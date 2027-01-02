@@ -330,7 +330,9 @@ export function OnlineLobby({
 										))}
 									</select>
 								</label>
-								{room.settings.stage === "mine" ? (
+								{room.settings.stage === "rain" ? (
+									<span>毎ラウンド終了時に火薬樽が1〜5個降ります</span>
+								) : room.settings.stage === "mine" ? (
 									<span>火薬樽を毎ラウンド補充</span>
 								) : <label>
 									<input type="checkbox" checked={room.settings.barrelSupplies ?? false}
