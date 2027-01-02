@@ -683,6 +683,19 @@ export function renderer(
 			last = b.ground;
 		}
 		c.drawImage(bg, 0, 0, WIDTH, HEIGHT);
+		if (b.stage === "meadow") {
+			c.save();
+			c.strokeStyle = "#ffc660";
+			c.lineWidth = 4;
+			c.setLineDash([12, 10]);
+			c.beginPath();
+			for (const edge of [3, WIDTH - 3]) {
+				c.moveTo(edge, 320);
+				c.lineTo(edge, HEIGHT);
+			}
+			c.stroke();
+			c.restore();
+		}
 		if (b.rain && b.phase !== "out") {
 			const markers: number[] = [];
 			for (const x of [...b.rain.xs].sort((a, b) => a - b)) {
@@ -705,19 +718,6 @@ export function renderer(
 				}
 				c.restore();
 			}
-		}
-		if (b.stage === "meadow") {
-			c.save();
-			c.strokeStyle = "#ffc660";
-			c.lineWidth = 4;
-			c.setLineDash([12, 10]);
-			c.beginPath();
-			for (const edge of [3, WIDTH - 3]) {
-				c.moveTo(edge, 320);
-				c.lineTo(edge, HEIGHT);
-			}
-			c.stroke();
-			c.restore();
 		}
 		for (const platform of movingPlatforms(b.stage, b.platformStep)) {
 			const { x, y, width, height } = platform;
