@@ -7,7 +7,8 @@ export const columns = WIDTH / CELL;
 export const SOIL = 1,
 	ICE = 2,
 	STEEL = 3,
-	WOOD = 4;
+	WOOD = 4,
+	CLOUD = 5;
 export const canyonBridge = {
 	left: 1060,
 	right: 1220,
@@ -29,6 +30,7 @@ export const woodenBridges = {
 	],
 	sky: [],
 	warp: [],
+	ship: [],
 };
 export type Point = { x: number; y: number };
 type PointPair = readonly [x: number, y: number];
@@ -37,8 +39,19 @@ export const maps = {
 	sky: { name: "2. 夕焼け群島", start: 298 },
 	warp: { name: "3. 星降る遺跡（ワープ弾∞）", start: 512 },
 	canyon: { name: "4. 木橋の渓谷", start: 420 },
+	ship: { name: "5. 沈みゆく海賊船（ワープ弾 ×3）", start: 640 },
 };
 export type Stage = keyof typeof maps;
+
+export function floodStart(stage: Stage) {
+	return stage === "ship" ? 5 : 10;
+}
+
+export const shipMasts = [
+	{ x: 680, top: 356, width: 330 },
+	{ x: 1180, top: 226, width: 384 },
+	{ x: 1720, top: 390, width: 294 },
+];
 
 export function materialAt(g: Uint8Array, x: number, y: number) {
 	if (x < 0 || x >= WIDTH || y < 0 || y >= HEIGHT) return 0;
@@ -405,6 +418,39 @@ export function terrain(stage: Stage) {
 		island(516, 762, 166, 42);
 		island(1196, 746, 160, 46);
 		island(1812, 810, 174, 42);
+	} else if (stage === "ship") {
+		// 舷側を船底に向けて絞り、各階の開口部をずらす。
+		for (let y = 640; y < 1090; y += CELL) {
+			const left = 120 + Math.round(265 * ((y - 640) / 450) ** 1.8) * CELL;
+			const right = WIDTH - left;
+			for (const edge of [left, right - 52])
+				for (let x = edge; x < edge + 52; x += CELL)
+					fill(x, y, y + CELL);
+		}
+		block(582, 1060, 1236, 52, SOIL);
+		block(120, 640, 610, 40, SOIL);
+		block(836, 640, 712, 40, SOIL);
+		block(1660, 640, 620, 40, SOIL);
+		block(208, 844, 844, 34, SOIL);
+		block(1170, 844, 1022, 34, SOIL);
+		block(182, 518, 324, 38, SOIL);
+		block(1880, 546, 292, 38, SOIL);
+		block(1036, 446, 300, 26, SOIL);
+		for (const { x, top, width } of shipMasts)
+			block(x - width / 2, top, width, 26, SOIL);
+		for (const [cx, top] of [
+			[184, 240], [498, 120], [870, 194], [1510, 108], [1940, 212], [2228, 346],
+		] as const) {
+			for (let x = cx - 80; x < cx + 80; x += CELL) {
+				const dx = Math.abs(x - cx);
+				const crown = Math.min(
+					46 - Math.sqrt(Math.max(0, 46 ** 2 - dx ** 2)),
+					38 - Math.sqrt(Math.max(0, 28 ** 2 - (dx - 52) ** 2)),
+				);
+				const base = 48 + 6 * Math.cos(dx / 9) - dx * 0.14;
+				fill(x, top + crown, top + base, CLOUD);
+			}
+		}
 	}
 	for (const { left, right, top, bottom } of woodenBridges[stage])
 		block(left, top, right - left, bottom - top, WOOD);

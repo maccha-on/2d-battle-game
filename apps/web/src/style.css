@@ -385,7 +385,7 @@ canvas {
 	margin: 8px 0 0;
 	color: #ffd363;
 }
-:is(.lobby-controls, .room-entry) input {
+:is(.lobby-controls, .room-entry) input:not([type="checkbox"]) {
 	font: inherit;
 	width: min(45vw, 240px);
 	padding: 7px 9px;
@@ -473,9 +473,13 @@ canvas {
 	white-space: nowrap;
 	box-shadow: 0 3px #101b27;
 }
-.buttons svg {
-	width: 22px;
-	flex: 0 0 22px;
+.item-icon {
+	flex: 0 0 26px;
+	height: 26px;
+	background: url("/battle-items.png") no-repeat 0 0 / 500% 300%;
+}
+.mine-icon {
+	background-position: 100% 50%;
 }
 kbd {
 	font: inherit;

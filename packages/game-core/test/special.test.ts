@@ -28,6 +28,32 @@ function flatBattle() {
 	return b;
 }
 
+it.each([["weak", 44, 15], ["normal", 66, 35], ["strong", 132, 60]] as const)(
+	"火薬樽 %s は固有の半径で地形を削り、距離に応じてダメージを与える",
+	(power, radius, damage) => {
+		const b = flatBattle();
+		b.barrels = [{ x: 800, y: 400, power }];
+		b.tanks = b.tanks.map((t, i) => i === 1 ? { ...t, x: 800 + radius / 2 } : t);
+		const next = tick({ ...b, phase: "flight", weapon: 1,
+			shell: { x: 800, y: 359, vx: 0, vy: 240 } });
+		expect(next.barrels).toEqual([]);
+		expect(solid(next.ground, 800, 380 + radius - 2)).toBe(false);
+		expect(solid(next.ground, 800, 380 + radius + 2)).toBe(true);
+		expect(next.events).toContainEqual(expect.objectContaining({
+			kind: "damage", barrel: power, amount: Math.round(damage / 2),
+		}));
+	},
+);
+it("同時に直撃した樽は一度だけ爆発し、近くの樽は誘爆しない", () => {
+	const b = flatBattle();
+	b.barrels = [{ x: 800, y: 400, power: "strong" }, { x: 918, y: 400, power: "weak" }];
+	const next = tick({ ...b, phase: "flight", shells: [0, 1].map(owner => ({
+		x: 800, y: 359, vx: 0, vy: 240, owner, weapon: 0,
+	})) });
+	expect(next.barrels).toEqual([]);
+	expect(next.events?.filter(e => e.kind === "impact" && e.effect === "blast" && e.barrel)).toHaveLength(1);
+});
+
 it("履帯への命中は車体への直撃より低い爆風ダメージになる", () => {
 	const b = flatBattle();
 	const shootAt = (y: number) =>
