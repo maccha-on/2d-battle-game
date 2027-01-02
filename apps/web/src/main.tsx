@@ -28,7 +28,7 @@ import {
 	type PrivatePreview,
 	isAlive,
 } from "@game-2d-tank/game-core";
-import { playerColor, renderer } from "./draw";
+import { playerColor, renderer, windMotion } from "./draw";
 import { OnlineLobby, unpackFrame, type MatchConnection } from "./online";
 import "./style.css";
 
@@ -84,7 +84,7 @@ function useBattle(online?: MatchConnection) {
 		const seat = online?.initial.players.findIndex(
 			(player) => player.id === online.playerId,
 		);
-		const draw = renderer(el, playerNames, itemSheet, seat);
+		const { draw, stepWind } = renderer(el, playerNames, itemSheet, seat);
 		let b = online ? unpackFrame(online.latest) : fresh();
 		let deadline = online ? online.receivedAt + online.latest.remainingMs : 0;
 		let finished = Boolean(online?.latest.result);
@@ -444,6 +444,7 @@ function useBattle(online?: MatchConnection) {
 			last = performance.now(),
 			dt = 0;
 		function loop(now: number) {
+			if (stepWind(b, now, finished)) draw(b, preview, trail);
 			syncMovementSound(now);
 			const left = keys.has("KeyA") || keys.has("ArrowLeft");
 			const right = keys.has("KeyD") || keys.has("ArrowRight");
@@ -565,14 +566,14 @@ function Gauge({
 }) {
 	const width = speed ? 100 : (Math.min(maximum, 160) / 160) * 100;
 	const marks = [];
-	if (!speed) {
-		for (let amount = 25; amount < maximum; amount += 25) {
-			marks.push(
-				`linear-gradient(#8295a9, #8295a9) ${(amount * 100) / maximum}% / 1px 100% no-repeat`,
-			);
-		}
-		marks.push("#465c75");
+	const divisions = speed ? 10 : maximum / 25;
+	for (let i = 1; i < divisions; i++) {
+		const middle = speed && i === 5;
+		marks.push(
+			`linear-gradient(#91a6ba, #91a6ba) ${(i * 100) / divisions}% / ${middle ? 2 : 1}px 100% no-repeat`,
+		);
 	}
+	const filled = (value / maximum) * 100;
 	return (
 		<div className="gauge">
 			<span>{label}</span>
@@ -581,14 +582,16 @@ function Gauge({
 					className={speed ? "gauge-track speed" : "gauge-track"}
 					style={{
 						width: `${width}%`,
-						background: speed ? undefined : marks.join(", "),
+						background: [...marks, "#465c75"].join(", "),
 					}}
 				>
 					<meter aria-label={label} max={maximum} value={value} />
 					<div
 						className="gauge-fill"
 						aria-hidden="true"
-						style={{ width: `${(value / maximum) * 100}%` }}
+						style={speed
+							? { clipPath: `inset(0 ${100 - filled}% 0 0)` }
+							: { width: `${filled}%` }}
 					/>
 				</div>
 			</div>
@@ -599,6 +602,7 @@ function Gauge({
 
 function WindIndicator({ level }: { level: number }) {
 	const strength = Math.abs(level);
+	const { bars, duration } = windMotion(level);
 	const description =
 		level === 0
 			? "無風"
@@ -624,7 +628,14 @@ function WindIndicator({ level }: { level: number }) {
 						width: `${(strength / MAX_WIND_LEVEL) * 50}%`,
 						...(level < 0 ? { right: "50%" } : { left: "50%" }),
 					}}
-				/>
+				>
+					{Array.from({ length: bars }, (_, i) => (
+						<span key={i} style={{
+							animationDuration: `${duration}ms`,
+							animationDelay: `${-duration * (i + 0.5) / bars}ms`,
+						}} />
+					))}
+				</span>
 			</span>
 		</span>
 	);
