@@ -2,6 +2,8 @@ import {
 	CELL,
 	CLOUD,
 	floodStart,
+	meadowPeak,
+	woodenBridges,
 	shipMasts,
 	mineLevels,
 	mineShafts,
@@ -173,6 +175,74 @@ function mineBackdrop(c: Ctx) {
 	c.restore();
 }
 
+function meadowBackdrop(c: Ctx) {
+	const sky = c.createLinearGradient(0, 0, 0, HEIGHT);
+	sky.addColorStop(0, "#65c6f5");
+	sky.addColorStop(0.55, "#fff7cb");
+	sky.addColorStop(1, "#a5ddcf");
+	c.fillStyle = sky;
+	c.fillRect(0, 0, WIDTH, HEIGHT);
+	for (const radius of [158, 114, 80])
+		dot(c, 1660, 146, radius, radius === 80 ? "#fff7b1" : "#fffbd038");
+	for (const [x, y, k] of [[-60, 90, 0.9], [578, 170, 1.2], [886, 72, 0.56],
+		[1370, 258, 0.86], [1770, 98, 0.57], [2160, 316, 1.3]] as const) {
+		c.save();
+		c.translate(x, y);
+		c.scale(k, k);
+		path(c, "M0 0Q0 -32 55 -32C61 -97 158 -109 181 -47Q229 -68 242 -20Q298 -20 296 0Z", "#fffdf1");
+		box(c, 64, 10, 162, 6, 3, "#fffdf199");
+		c.restore();
+	}
+	// 遠景の稜線から湖岸まで、明るい色を重ねて足場と区別する。
+	path(c, "M0 456L244 278L387 374L674 230L1030 502L1480 480L1910 216L2220 428L2400 318V900H0Z", "#95d3df");
+	path(c, "M535 300L674 230L810 334L704 290L669 309L622 279Z M1782 295L1910 216L2028 297L1945 266L1910 290L1875 268Z", "#eefaf0");
+	path(c, "M0 464Q222 370 410 525Q668 310 930 514Q1220 362 1516 460Q1940 280 2174 484L2400 400V900H0Z", "#72b9c5");
+	path(c, "M0 450Q342 685 704 502Q928 416 1210 570Q1490 396 1790 552Q2170 416 2400 564V900H0Z", "#62b8a8");
+	path(c, "M0 534Q375 750 928 588T1800 602Q2128 698 2400 512V870H0Z", "#8bc787");
+	for (let i = 0; i < 110; i++) {
+		const x = i * 23;
+		const y = 694 + 28 * Math.sin(x / 170) - 76 * Math.cos(x / 380);
+		dot(c, x, y, 36 + 12 * Math.sin(i * 13), "#479987");
+		box(c, x - 14, y, 34, 810 - y, 0, "#479987");
+	}
+	const lake = c.createLinearGradient(0, 764, 0, HEIGHT);
+	lake.addColorStop(0, "#b6eff0");
+	lake.addColorStop(0.2, "#65c4d8");
+	lake.addColorStop(1, "#388db8");
+	c.fillStyle = lake;
+	c.fillRect(0, 764, WIDTH, HEIGHT - 764);
+	for (let i = 0; i < 100; i++)
+		box(c, (i * 571) % WIDTH, 768 + (i * 79) % 252, 26 + (i % 8) * 10, 4, 2, "#e3fff6a6");
+	for (let i = 0; i < 28; i++)
+		box(c, 1640 + Math.sin(i * 7) * i * 4, 770 + i * 8, 28 + (i % 4) * 18, 5, 3, "#fffbc984");
+
+	// 山頂の風車は背景。砲撃で削れたときも背後の丘につながる。
+	c.save();
+	c.translate(meadowPeak.x, meadowPeak.y);
+	path(c, "M-370 204Q-104 -40 56 1Q190 28 370 208Q0 381 -370 204Z", "#98ca81");
+	c.scale(0.94, 0.94);
+	path(c, "M-58 5L-39 -121H39L58 5Z", "#fff2cd", 3);
+	path(c, "M15 -121H39L58 5H24Z", "#e6bb88");
+	path(c, "M-51 -117Q-35 -160 0 -164Q35 -160 51 -117Z", "#cc5946", 3);
+	box(c, -52, -121, 104, 10, 3, "#944d3b");
+	box(c, -13, -31, 26, 36, 12, "#955844");
+	for (const x of [-21, 21]) {
+		box(c, x - 7, -78, 14, 22, 6, "#47738c");
+		box(c, x - 11, -58, 22, 5, 2, "#bb7650");
+	}
+	c.translate(0, -119);
+	c.rotate(0.56);
+	for (let i = 0; i < 4; i++) {
+		path(c, "M0 -24L-23 -40L-26 -101H0Z", "#fffce4", 3);
+		box(c, -26, -95, 26, 9, 0, "#e47753");
+		box(c, -3, -106, 7, 106, 2, "#804332");
+		c.rotate(Math.PI / 2);
+	}
+	dot(c, 0, 0, 15, "#744736");
+	dot(c, 0, 0, 9, "#ffc867");
+	c.restore();
+}
+
 function landscape(c: Ctx, b: Battle, original: Uint8Array) {
 	const { ground, stage } = b;
 	const night = stage === "warp",
@@ -227,59 +297,8 @@ function landscape(c: Ctx, b: Battle, original: Uint8Array) {
 			c.restore();
 		}
 	if (stage === "meadow") {
-		path(
-			c,
-			"M0 258 Q96 100 177 224 L270 134 Q288 115 304 138 L445 273 L577 189 L752 290 L950 153 L1200 291 V520 H0Z",
-			"#88cbd6",
-		);
-		path(
-			c,
-			"M235 169 L270 134 Q288 115 304 138 L348 180 L302 165 L288 180 L271 158Z",
-			"#ecfcf6",
-		);
-		path(
-			c,
-			"M0 233 Q134 156 320 297 Q390 190 571 294 Q682 179 876 276 Q1100 143 1200 219 V520 H0Z",
-			"#63b9ac",
-		);
-		path(
-			c,
-			"M0 275 Q120 208 310 344 Q487 224 681 338 Q981 214 1200 277 V520 H0Z",
-			"#469b89",
-		);
-		for (let i = 0; i < 65; i++) {
-			const x = i * 20,
-				y = 290 + 30 * Math.sin(i * 0.25);
-			dot(c, x, y, 24 + (i % 5) * 2, "#388b76");
-		}
-		c.fillStyle = "#78c8c1";
-		c.fillRect(0, 380, WIDTH, 140);
-		for (let i = 0; i < 40; i++)
-			box(c, (i * 113) % WIDTH, 388 + ((i * 37) % 125), 36, 3, 2, "#cef4dc");
-		c.fillStyle = "#403557";
-		c.fillRect(0, 478, WIDTH, HEIGHT - 478);
-		for (let i = 0; i < 42; i++) {
-			const x = i * 31;
-			path(
-				c,
-				`M${x} 740 v-${125 + (i % 4) * 14} l18 -36 l25 75 V740Z`,
-				"#56466a",
-			);
-			dot(c, x, 548 + 24 * Math.cos(i * 5), 2, "#ffdb88");
-		}
-		for (const x of [220, 980]) {
-			c.save();
-			c.translate(x, 218);
-			path(c, "M-18 68L-11 0H11L18 68Z", "#ffedc5", 1);
-			path(c, "M-19 0L0 -21L19 0Z", "#e7a685", 1);
-			c.rotate(0.38);
-			for (let i = 0; i < 4; i++) {
-				path(c, "M0 0L-4 -46L8 -48L5 -17Z", "#fffdf0", 1.5);
-				c.rotate(Math.PI / 2);
-			}
-			dot(c, 0, 0, 5, ink);
-			c.restore();
-		}
+		c.scale(1200 / WIDTH, 740 / HEIGHT);
+		meadowBackdrop(c);
 	} else if (stage === "rain") {
 		for (let i = 0; i < 18; i++) {
 			const x = i * 76;
@@ -328,7 +347,7 @@ function landscape(c: Ctx, b: Battle, original: Uint8Array) {
 	}
 	c.restore();
 	if (stage === "mine") mineBackdrop(c);
-	c.fillStyle = stage === "mine" ? "#d5ceee33" : night ? "#dcd7fb66" : "#fff7e873";
+	c.fillStyle = stage === "meadow" ? "#fff8de47" : stage === "mine" ? "#d5ceee33" : night ? "#dcd7fb66" : "#fff7e873";
 	c.fillRect(0, 0, WIDTH, HEIGHT);
 	if (stage === "rain") {
 		// 坑道の奥に薄い支柱を描き、頭上の土がなくなった場所では消す。
@@ -404,6 +423,14 @@ function landscape(c: Ctx, b: Battle, original: Uint8Array) {
 				c.fillRect(x, y, CELL, CELL);
 				continue;
 			}
+			if (stage === "meadow") {
+				const rim = !solid(original, x, y + 5) && y < HEIGHT - 6;
+				c.fillStyle = layer < 3 ? "#235941" : layer < 8 ? "#e2ff8d"
+					: layer < 18 ? "#96d748" : layer < 25 ? "#53a641"
+					: rim ? "#774430" : layer < 38 ? "#d9975e" : "#af6946";
+				c.fillRect(x, y, CELL, CELL);
+				continue;
+			}
 			c.fillStyle =
 				layer < 2
 					? "#284a42"
@@ -466,9 +493,37 @@ function landscape(c: Ctx, b: Battle, original: Uint8Array) {
 		return;
 	}
 	if (stage === "ship") return;
+	if (stage === "meadow") {
+		for (const { left, right, top } of woodenBridges.meadow) {
+			if (materialAt(ground, left, top) !== WOOD) continue;
+			c.save();
+			c.strokeStyle = "#865033";
+			c.lineWidth = 4;
+			c.beginPath();
+			c.moveTo(left, top - 23);
+			c.quadraticCurveTo((left + right) / 2, top + 6, right, top - 23);
+			c.stroke();
+			for (const x of [left, right]) {
+				box(c, x - 5, top - 32, 10, 48, 3, "#9c542c", 2);
+				box(c, x - 6, top - 28, 12, 6, 2, "#ffdb80");
+			}
+			c.restore();
+		}
+		for (let x = 12; x < WIDTH; x += 22) {
+			for (let y = 2; y < HEIGHT; y += CELL) {
+				if (solid(original, x, y - CELL) || materialAt(ground, x, y) !== SOIL ||
+					!solid(ground, x + 6, y + 8)) continue;
+				path(c, `M${x} ${y + 1}l-5 -8 6 4 3 -10 2 10 6 -3 -4 8Z`, "#519c3e");
+				if ((x / 2 + y) % 5 === 0) {
+					dot(c, x + 3, y - 12, 6, x % 4 ? "#fff7cf" : "#ff9686");
+					dot(c, x + 3, y - 12, 3, "#ffbf36");
+				}
+			}
+		}
+	}
 	for (let i = 0; i < 300; i++) {
 		const x = (i * 317) % WIDTH,
-			y = 150 + ((i * 61) % 580);
+			y = 150 + ((i * 61) % (stage === "meadow" ? 1040 : 580));
 		if (
 			solid(ground, x, y - 33) &&
 			solid(ground, x, y) &&
@@ -484,6 +539,7 @@ function landscape(c: Ctx, b: Battle, original: Uint8Array) {
 				i % 2 ? "#783a3166" : "#ffd18952",
 			);
 	}
+	if (stage === "meadow") return;
 	for (let x = 8; x < WIDTH; x += 23) {
 		let y = 0;
 		while (y < HEIGHT && !solid(ground, x, y)) y += CELL;

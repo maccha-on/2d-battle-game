@@ -3,6 +3,9 @@ export const WIDTH = 2400,
 	CELL = 2,
 	TANK = 44;
 export const START_X = [396, 1284] as const;
+export const meadowStarts = [612, 1788] as const;
+export const meadowPeak = { x: WIDTH / 2, y: 240 } as const;
+export const meadowBarrel = { x: WIDTH / 2, y: 980 } as const;
 export const columns = WIDTH / CELL;
 export const SOIL = 1,
 	ICE = 2,
@@ -17,9 +20,9 @@ export const canyonBridge = {
 } as const;
 export const woodenBridges = {
 	meadow: [
-		{ left: 1148, right: 1232, top: 400, bottom: 418 },
-		{ left: 1960, right: 2090, top: 400, bottom: 418 },
-	],
+		{ left: 680, right: 808, top: 400, bottom: 418 },
+		{ left: 1592, right: 1720, top: 400, bottom: 418 },
+	] as const,
 	canyon: [
 		canyonBridge,
 		{ left: 1780, right: 1888, top: 210, bottom: 228 },
@@ -153,77 +156,41 @@ export function terrain(stage: Stage) {
 		}
 	}
 	if (stage === "meadow") {
-		for (let x = 130; x < 2220; x += CELL) {
-			if (
-				woodenBridges.meadow.some(({ left, right }) => x >= left && x < right)
-			)
-				continue;
-			const edge = Math.min(x - 130, 2220 - x);
-			const ramp = Math.max(
-				0,
-				Math.min((x - 560) * 0.18, 38, (1130 - x) * 0.18),
-			);
-			const hill = Math.max(
-				0,
-				Math.min(
-					(x - 1640) * 1.05,
-					154 - Math.abs(x - 1790) * 0.64,
-					(1930 - x) * 1.1,
-				),
-			);
-			const dip = Math.max(0, Math.min((x - 1300) * 0.4, (1570 - x) * 0.31));
-			const top = 400 - ramp - hill + dip + Math.max(0, 120 - edge) * 0.22;
-			fill(x, top, Math.min(550, top + 32 + edge * 0.42 + ramp + hill));
+		// 島の芝面と下面を別々に描き、橋の両端には水平な踏み場を残す。
+		function meadowIsland(center: number, y: number, radius: number, depth: number) {
+			for (let x = center - radius; x < center + radius; x += CELL) {
+				const d = Math.abs((x + CELL / 2 - center) / radius);
+				const top = y + 20 * d ** 4;
+				const bottom = y + 26 + depth * (1 - d ** 2) ** 0.65;
+				fill(x, top, bottom);
+			}
 		}
-		ridge([
-			[0, 1054],
-			[172, 994],
-			[316, 942],
-			[528, 1022],
-			[732, 1120],
-			[956, 1048],
-			[1148, 982],
-			[1292, 1018],
-			[1456, 1102],
-			[1644, 1072],
-			[1870, 972],
-			[2098, 1076],
-			[2260, 1114],
-			[WIDTH, 1054],
-		]);
-		ridge(
-			[
-				[0, 118],
-				[74, 110],
-				[142, 104],
-				[240, 118],
-				[300, 138],
-			],
-			58,
-		);
-		ridge(
-			[
-				[410, 160],
-				[488, 148],
-				[620, 128],
-				[720, 136],
-				[804, 156],
-			],
-			62,
-		);
-		ridge(
-			[
-				[1530, 142],
-				[1634, 114],
-				[1760, 102],
-				[1834, 110],
-				[1910, 130],
-			],
-			70,
-		);
-		island(442, 748, 310, 60);
-		island(1380, 776, 256, 46);
-		island(2010, 696, 228, 56);
+		meadowIsland(300, 152, 188, 72);
+		meadowIsland(2100, 152, 188, 72);
+
+		const [leftBridge, rightBridge] = woodenBridges.meadow;
+		for (let x = 0; x < WIDTH; x += CELL) {
+			const edge = Math.min(x, WIDTH - x - CELL);
+			if (edge >= 56 && edge < leftBridge.left) {
+				const d = (edge - 368) / 312;
+				const drop = 108 * Math.max(0, (380 - edge) / 324) ** 2;
+				fill(x, 400 + drop, 424 + drop + 128 * (1 - d * d) ** 0.7);
+			}
+			if (x >= leftBridge.right && x < rightBridge.left) {
+				const d = Math.abs(x + CELL / 2 - meadowPeak.x);
+				// 中腹は登坂可能な勾配に保ち、頂上と麓だけを丸める。
+				const slope = Math.max(0, Math.min(340, d - 32));
+				const ramp = slope < 50 ? slope ** 2 / 100
+					: slope > 290 ? 290 - (340 - slope) ** 2 / 100 : slope - 25;
+				const rise = (400 - meadowPeak.y) * (1 - ramp / 290);
+				const base = 424 + 180 * (1 - (d / 392) ** 2) ** 0.72;
+				fill(x, 400 - rise, base);
+			}
+			// 下段の丘は左右の橋の下に置き、中央の谷まで緩やかにつなぐ。
+			const d = Math.abs(x - meadowBarrel.x);
+			const hill = 0.5 - 0.5 * Math.cos(Math.PI * d / 540);
+			fill(x, meadowBarrel.y - 142 * hill - 44 * (d / 1200) ** 2, HEIGHT);
+		}
 	} else if (stage === "sky") {
 		for (const x of START_X) island(x, 298, 264, 56);
 		for (const x of [148, 710, 1010, 1516]) island(x, 138, 152, 39);
