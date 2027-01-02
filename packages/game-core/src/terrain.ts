@@ -31,6 +31,8 @@ export const woodenBridges = {
 	sky: [],
 	warp: [],
 	ship: [],
+	mine: [],
+	rain: [],
 };
 export type Point = { x: number; y: number };
 type PointPair = readonly [x: number, y: number];
@@ -40,10 +42,28 @@ export const maps = {
 	warp: { name: "3. 星降る遺跡（ワープ弾∞）", start: 512 },
 	canyon: { name: "4. 木橋の渓谷", start: 420 },
 	ship: { name: "5. 沈みゆく海賊船（ワープ弾 ×3）", start: 640 },
+	mine: { name: "6. モグラの炭鉱", start: 308 },
+	rain: { name: "7. 爆弾の雨", start: 740 },
 };
 export type Stage = keyof typeof maps;
 
+// 岩盤から水平な坑道と縦穴を掘り抜く。隣の坑道との薄い隔壁は掘削弾で開通できる。
+export const mineLevels = [
+	{ floor: 308, ledges: [[128, 756], [822, 1540], [1620, 2120]] },
+	{ floor: 578, ledges: [[284, 1016], [1096, 1720], [1790, 2320]] },
+	{ floor: 844, ledges: [[90, 636], [704, 1420], [1500, 2070]] },
+	{ floor: 1106, ledges: [[238, 818], [892, 1284], [1356, 2250]] },
+] as const;
+
+export const mineShafts = [
+	[590, 308, 578], [1420, 308, 578], [1940, 308, 578],
+	[414, 578, 844], [938, 578, 844], [1602, 578, 844],
+	[542, 844, 1106], [1160, 844, 1106], [1850, 844, 1106],
+	[730, 1106, HEIGHT], [1662, 1106, HEIGHT],
+] as const;
+
 export function floodStart(stage: Stage) {
+	if (stage === "mine" || stage === "rain") return Infinity;
 	return stage === "ship" ? 5 : 10;
 }
 
@@ -418,6 +438,38 @@ export function terrain(stage: Stage) {
 		island(516, 762, 166, 42);
 		island(1196, 746, 160, 46);
 		island(1812, 810, 174, 42);
+	} else if (stage === "rain") {
+		// 谷底から丘の下へ逃げ込めるよう、坑道の床を両端の斜面につなぐ。
+		ridge([
+			[0, 860], [162, 916], [302, 740], [480, 740], [682, 916],
+			[790, 962], [966, 884], [1110, 788], [1210, 740], [1370, 740],
+			[1560, 822], [1690, 940], [1790, 940], [1950, 768], [2040, 768],
+			[2230, 940], [WIDTH, 888],
+		]);
+		block(162, 842, 520, 74, 0);
+		block(1790, 860, 440, 80, 0);
+		block(740, 684, 178, 20, STEEL);
+		block(1530, 594, 164, 20, STEEL);
+		island(224, 476, 290, 44);
+		island(582, 340, 246, 50);
+		island(1100, 490, 374, 54);
+		island(1450, 290, 244, 44);
+		island(1974, 426, 336, 58);
+		island(2270, 606, 192, 40);
+	} else if (stage === "mine") {
+		g.fill(SOIL);
+		for (const { floor, ledges } of mineLevels) {
+			for (const [left, right] of ledges) {
+				for (let x = left; x < right; x += CELL) {
+					const edge = Math.min(x - left, right - x);
+					const arch = Math.max(0, 50 - edge) * 0.8;
+					const roof = floor - 102 + arch + 9 * Math.sin(x / 41) + 4 * Math.cos(x / 14);
+					fill(x, roof, floor, 0);
+				}
+			}
+		}
+		for (const [center, top, bottom] of mineShafts)
+			block(center - 44, top, 88, bottom - top, 0);
 	} else if (stage === "ship") {
 		// 舷側を船底に向けて絞り、各階の開口部をずらす。
 		for (let y = 640; y < 1090; y += CELL) {

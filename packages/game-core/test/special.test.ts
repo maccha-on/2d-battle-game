@@ -243,12 +243,34 @@ it("徹甲弾は直撃40、爆風弾は周囲を吹き飛ばす", () => {
 	expect(blast.tanks[1]?.vx).toBeGreaterThan(0);
 	expect(blast.tanks[1]?.vy).toBeLessThan(0);
 });
-it("イヌの掘削弾は通常弾より広く削る", () => {
-	const b = skip(createBattle());
-	expect(solid(land(b, 396, 400).ground, 396, 470)).toBe(true);
-	expect(solid(land(chooseWeapon(b, 4), 396, 400).ground, 396, 470)).toBe(
-		false,
-	);
+it("掘削弾は通常弾の半径の3倍の幅と深さで掘る", () => {
+	const b = flatBattle();
+	const normal = land(b, 800, 400);
+	const drill = land({ ...b, weapon: 4 }, 800, 400);
+	expect(solid(normal.ground, 800, 446)).toBe(true);
+	expect(solid(drill.ground, 800, 530)).toBe(false);
+	expect(solid(drill.ground, 800, 534)).toBe(true);
+	expect(solid(drill.ground, 864, 402)).toBe(false);
+	expect(solid(drill.ground, 866, 402)).toBe(true);
+	expect(solid(drill.ground, 860, 500)).toBe(true);
+	expect(solid(drill.ground, 820, 500)).toBe(false);
+});
+
+it.each([0, STEEL] as const)("同時操作の掘削弾は横に掘り進み、空洞または鉄で止まる (%i)", (barrier) => {
+	const b = flatBattle();
+	for (let y = 400; y < HEIGHT; y += CELL) {
+		const row = (y / CELL) * columns;
+		b.ground.fill(0, row, row + 800 / CELL);
+		b.ground[row + 840 / CELL] = barrier;
+	}
+	const next = tick({
+		...b,
+		phase: "flight",
+		shells: [{ x: 799, y: 600, vx: 240, vy: 0, owner: 0, weapon: 4 }],
+	});
+	expect(solid(next.ground, 838, 600)).toBe(false);
+	expect(materialAt(next.ground, 840, 600)).toBe(barrier);
+	expect(solid(next.ground, 846, 600)).toBe(true);
 });
 it("ワープ弾は足場に移動し、地形を変えない", () => {
 	const b = chooseWeapon(createBattle(), 3);

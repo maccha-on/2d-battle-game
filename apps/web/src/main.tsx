@@ -15,6 +15,7 @@ import {
 	fuelLeft,
 	HEIGHT,
 	MAX_WIND_LEVEL,
+	maxWindLevel,
 	skip,
 	STEP,
 	tick,
@@ -600,13 +601,13 @@ function Gauge({
 	);
 }
 
-function WindIndicator({ level }: { level: number }) {
+function WindIndicator({ level, maximum }: { level: number; maximum: number }) {
 	const strength = Math.abs(level);
 	const { bars, duration } = windMotion(level);
 	const description =
 		level === 0
 			? "無風"
-			: `${level < 0 ? "左向き" : "右向き"}、強さ${strength}（全${MAX_WIND_LEVEL}段階）`;
+			: `${level < 0 ? "左向き" : "右向き"}、強さ${strength}（最大${maximum}）`;
 	return (
 		<span
 			className="wind"
@@ -703,7 +704,7 @@ function GameBoard({
 			return [
 				{
 					id: event.id,
-					text: `${playerNames[event.actor]}の${event.barrel ? "火薬樽への直撃" : event.mine ? "地雷" : weapons[event.weapon]?.name} → ${playerNames[event.target]} −${event.amount} HP`,
+					text: `${event.actor === null ? "爆弾の雨" : `${playerNames[event.actor]}の${event.barrel ? "火薬樽への直撃" : event.mine ? "地雷" : weapons[event.weapon]?.name}`} → ${playerNames[event.target]} −${event.amount} HP`,
 				},
 			];
 		if (event.kind === "item")
@@ -735,6 +736,7 @@ function GameBoard({
 			: undefined);
 	const prompt = result
 		? `${winner ? `${winner.name}さんの勝ちです` : result.winnerTeam ? `${result.winnerTeam === "red" ? "赤" : "青"}チームの勝ちです` : "引き分けです"}${resultReason ? `（${resultReason}）` : ""}`
+		: b.rain?.y !== undefined && b.phase === "settle" ? b.notice
 		: replay
 			? "予約した行動を再生しています"
 			: planning && locked
@@ -798,7 +800,9 @@ function GameBoard({
 							))}
 						</select>
 					)}
-					{!online && (
+					{!online && b.stage === "mine" && <span>火薬樽を毎ラウンド補充</span>}
+					{!online && b.stage === "rain" && <span>毎ラウンド終了時に火薬樽が1〜5個降ります</span>}
+					{!online && b.stage !== "mine" && b.stage !== "rain" && (
 						<label>
 							<input type="checkbox" checked={b.barrelSupplies ?? false}
 								onChange={(e) => actions.current.setBarrelSupplies(e.target.checked)} />
@@ -823,7 +827,9 @@ function GameBoard({
 								))}
 							</ul>
 							<p>
-								物資は回復・燃料・特殊弾・ワープホールです。水面の点線は次の水位を示します。
+								物資は回復・燃料・特殊弾・ワープホールです。
+								{b.stage === "rain" ? "赤い警告マークの下に火薬樽が降り、戦車や地形に当たると爆発します。"
+									: b.stage === "mine" ? "炭鉱は水位が上がらず、毎ラウンド火薬樽が補充されます。" : "水面の点線は次の水位を示します。"}
 							</p>
 						</div>
 					</details>
@@ -893,7 +899,7 @@ function GameBoard({
 					<div className="gauges">
 						<Gauge label="燃料" value={fuel} maximum={b.fuel} />
 						<Gauge label="弾速" value={aim?.power ?? 0} maximum={1} speed />
-						<WindIndicator level={b.wind} />
+						<WindIndicator level={b.wind} maximum={maxWindLevel(b.stage)} />
 					</div>
 					<div className="buttons">
 						{weapons.map((w, i) => {
