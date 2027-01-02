@@ -60,7 +60,7 @@ it("履帯への命中は車体への直撃より低い爆風ダメージにな�
 		tick({
 			...b,
 			phase: "flight",
-			shell: { x: 1260, y, vx: 900, vy: 0 },
+			shell: { x: b.tanks[1]!.x - 24, y, vx: 900, vy: 0 },
 		});
 	const direct = shootAt(380);
 	const tread = shootAt(393);
@@ -238,8 +238,9 @@ it("弾は発射時だけ消費し、手番が変わると通常弾に戻す", (
 });
 it("徹甲弾は直撃40、爆風弾は周囲を吹き飛ばす", () => {
 	const b = createBattle();
-	expect(land(chooseWeapon(b, 1), 1284, 362).tanks[1]?.hp).toBe(60);
-	const blast = land(chooseWeapon(b, 2), 1240, 412);
+	const target = b.tanks[1]!;
+	expect(land(chooseWeapon(b, 1), target.x, target.y - 38).tanks[1]?.hp).toBe(60);
+	const blast = land(chooseWeapon(b, 2), target.x - 44, target.y + 12);
 	expect(blast.tanks[1]?.vx).toBeGreaterThan(0);
 	expect(blast.tanks[1]?.vy).toBeLessThan(0);
 });
@@ -274,8 +275,8 @@ it.each([0, STEEL] as const)("同時操作の掘削弾は横に掘り進み、�
 });
 it("ワープ弾は足場に移動し、地形を変えない", () => {
 	const b = chooseWeapon(createBattle(), 3);
-	const result = land(b, 540, 140);
-	expect(result.hit?.x).toBeCloseTo(540, 0);
+	const result = land(b, 300, 152);
+	expect(result.hit?.x).toBeCloseTo(300, 0);
 	expect(result.tanks[0]).toMatchObject({ ...result.hit, hp: 100 });
 	expect(result.ground).toBe(b.ground);
 });

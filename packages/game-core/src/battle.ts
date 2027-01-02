@@ -5,6 +5,8 @@ import {
 	HEIGHT,
 	TANK,
 	START_X,
+	meadowStarts,
+	meadowBarrel,
 	WIDTH,
 	columns,
 	floodStart,
@@ -107,7 +109,7 @@ const initialBarrels: Record<Stage, Barrel[]> = {
 		{ x: 1450, y: 844, power: "normal" },
 		{ x: 964, y: 1060, power: "strong" },
 	],
-	meadow: [{ x: 1380, y: 776, power: "weak" }],
+	meadow: [{ ...meadowBarrel, power: "weak" }],
 	sky: [{ x: 1188, y: 584, power: "normal" }],
 	warp: [{ x: 708, y: 874, power: "strong" }],
 	canyon: [
@@ -179,7 +181,8 @@ function initialWarpAmmo(stage: Stage) {
 
 export function createBattle(stage: Stage = "meadow", seed = 1): Battle {
 	const ground = terrain(stage);
-	const tanks = START_X.map<Tank>((x, i) => ({
+	const starts = stage === "meadow" ? meadowStarts : START_X;
+	const tanks = starts.map<Tank>((x, i) => ({
 		x,
 		character: i === 0 ? "cat" : "dog",
 		y: maps[stage].start,
@@ -192,7 +195,7 @@ export function createBattle(stage: Stage = "meadow", seed = 1): Battle {
 	}));
 	const sites = landingSites(ground);
 	const hole = sites.find(
-		(p) => p.x === START_X[0] - 72 && Math.abs(p.y - maps[stage].start) < 40,
+		(p) => p.x === starts[0] - 72 && Math.abs(p.y - maps[stage].start) < 40,
 	);
 	const windSeed = random(seed);
 	const forecast = stage === "rain" ? forecastRain(windSeed) : undefined;
