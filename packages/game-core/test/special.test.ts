@@ -250,8 +250,10 @@ it("掘削弾は通常弾と同じ幅で着弾点から2倍の深さまで掘る
 	expect(solid(normal.ground, 800, 446)).toBe(true);
 	expect(solid(drill.ground, 800, 486)).toBe(false);
 	expect(solid(drill.ground, 800, 490)).toBe(true);
-	expect(solid(drill.ground, 842, 420)).toBe(false);
-	expect(solid(drill.ground, 844, 420)).toBe(true);
+	expect(solid(drill.ground, 842, 402)).toBe(false);
+	expect(solid(drill.ground, 844, 402)).toBe(true);
+	expect(solid(drill.ground, 840, 470)).toBe(true);
+	expect(solid(drill.ground, 820, 470)).toBe(false);
 });
 
 it.each([0, STEEL] as const)("同時操作の掘削弾は横に掘り進み、空洞または鉄で止まる (%i)", (barrier) => {

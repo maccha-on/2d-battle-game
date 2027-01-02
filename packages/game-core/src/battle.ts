@@ -744,7 +744,8 @@ function blast(
 	const damagedBridges = new Set<(typeof bridges)[number]>();
 	const radius = weapon.radius * TANK;
 	const drilling = index === 4 && !barrel;
-	const depth = drilling && direction ? drillDepth(ground, hit, direction, 2 * radius) : 0;
+	const maxDepth = 2 * radius;
+	const depth = drilling && direction ? drillDepth(ground, hit, direction, maxDepth) : 0;
 	const extent = drilling ? radius + depth : radius;
 	for (
 		let y = Math.max(0, Math.ceil((hit.y - extent) / CELL) * CELL);
@@ -763,7 +764,9 @@ function blast(
 				const dy = y + CELL / 2 - hit.y;
 				const forward = dx * direction.x + dy * direction.y;
 				const across = dy * direction.x - dx * direction.y;
-				if (forward < 0 || forward >= depth || Math.abs(across) >= radius) continue;
+				if (forward < 0 || forward >= depth) continue;
+				const halfWidth = radius * Math.sqrt(1 - (forward / maxDepth) ** 2);
+				if (Math.abs(across) >= halfWidth) continue;
 			}
 			if (ground[cell] === WOOD) {
 				const bridge = bridges.find(
