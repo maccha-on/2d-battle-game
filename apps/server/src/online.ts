@@ -278,6 +278,7 @@ export function attachOnline(server: HttpServer) {
 				rules: b.rules,
 				round: b.round,
 				water: b.water,
+				rain: b.rain,
 				active: b.active,
 				turn: b.turn,
 				travel: b.travel,

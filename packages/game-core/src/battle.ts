@@ -64,7 +64,7 @@ export type BattleEvent = { id: number } & (
 	  }
 	| {
 			kind: "damage";
-			actor: number;
+			actor: number | null;
 			target: number;
 			weapon: number;
 			amount: number;
@@ -95,6 +95,7 @@ export const barrelPowers = {
 	strong: { radius: 3, damage: 60 },
 };
 const initialBarrels: Record<Stage, Barrel[]> = {
+	rain: [],
 	mine: [
 		{ x: 956, y: 308, power: "weak" },
 		{ x: 1244, y: 578, power: "normal" },
@@ -117,6 +118,8 @@ const initialBarrels: Record<Stage, Barrel[]> = {
 };
 
 export type Battle = {
+	// y は落下中の樽の下端。予告中は位置だけを共有する。
+	rain?: { xs: number[]; y?: number };
 	barrels: Barrel[];
 	barrelSupplies?: boolean;
 	stage: Stage;
@@ -192,6 +195,7 @@ export function createBattle(stage: Stage = "meadow", seed = 1): Battle {
 		(p) => p.x === START_X[0] - 72 && Math.abs(p.y - maps[stage].start) < 40,
 	);
 	const windSeed = random(seed);
+	const forecast = stage === "rain" ? forecastRain(windSeed) : undefined;
 	return {
 		stage,
 		barrels: initialBarrels[stage].map((barrel) => ({ ...barrel })),
@@ -205,7 +209,8 @@ export function createBattle(stage: Stage = "meadow", seed = 1): Battle {
 		travel: 0,
 		delay: 0,
 		weapon: 0,
-		seed: windSeed,
+		seed: forecast?.seed ?? windSeed,
+		rain: forecast?.rain,
 		items: hole ? [{ ...hole, kind: "ワープホール" }] : [],
 		notice: "",
 	};
@@ -301,6 +306,7 @@ export function createPractice(
 	if (!player || !other) throw new Error("練習用の開始位置がありません");
 	return {
 		...battle,
+		rain: undefined,
 		wind: Number.isInteger(wind) && Math.abs(wind) <= maxWindLevel(stage) ? wind : 0,
 		tanks: [{ ...player, ammo: weapons.map(() => Infinity) }],
 		items: [],
@@ -327,6 +333,17 @@ function random(seed: number) {
 }
 function toSample(seed: number) {
 	return seed / 4294967296;
+}
+
+export function forecastRain(seed: number) {
+	seed = random(seed);
+	const count = 1 + Math.floor(toSample(seed) * 5);
+	const xs: number[] = [];
+	for (let i = 0; i < count; i++) {
+		seed = random(seed);
+		xs.push(Math.floor(toSample(seed) * WIDTH));
+	}
+	return { seed, rain: { xs } };
 }
 function pick<T>(list: readonly T[], seed: number) {
 	return list[Math.floor(toSample(seed) * list.length)];
@@ -363,7 +380,7 @@ function spawn(b: Battle): Battle {
 	const seed = random(b.seed),
 		site = pick(vacant(b), seed);
 	const kinds: (Item["kind"] | "火薬樽")[] = ["回復", "燃料", "特殊弾", "ワープホール"];
-	if (b.barrelSupplies && b.stage !== "mine") kinds.push("火薬樽");
+	if (b.barrelSupplies && b.stage !== "mine" && b.stage !== "rain") kinds.push("火薬樽");
 	const kind = pick(kinds, random(seed));
 	if (!site || !kind) return b;
 	if (kind === "火薬樽") return addBarrel(b, site, random(random(seed)), true);
@@ -383,6 +400,7 @@ function refreshSupplies(b: Battle, newRound: boolean): Battle {
 			supplySeat: survivors[Math.floor(toSample(seed) * supplyDrawSlots)],
 		};
 		if (b.stage === "mine") b = replenishMine(b, survivors.length);
+		if (b.stage === "rain") b = { ...b, ...forecastRain(b.seed) };
 	}
 	const seat = b.supplySeat;
 	if (seat === undefined) return b;
@@ -543,6 +561,11 @@ function nextTurn(b: Battle): Battle {
 	const tank = b.tanks[active];
 	if (!tank) return { ...b, phase: "out" };
 	const newRound = b.rules?.mode === "simultaneous" || active <= b.active;
+	if (newRound && b.rain?.xs.length)
+		return {
+			...b, phase: "settle", rain: { ...b.rain, y: 0 },
+			notice: "火薬樽が落下しています", delay: 0, hit: undefined,
+		};
 	const round = (b.round ?? 1) + (newRound ? 1 : 0);
 	const rises = round - floodStart(b.stage) + 1;
 	const water =
@@ -693,7 +716,7 @@ function blast(
 	b: Battle,
 	hit: Point,
 	index: number,
-	owner: number,
+	owner: number | null,
 	direct: number,
 	{ mine = false, barrel, direction }: {
 		mine?: boolean;
@@ -704,7 +727,7 @@ function blast(
 	const weapon = barrel ? barrelPowers[barrel] : weapons[index] ?? weapons[0];
 	const range = (barrel ? weapon.radius : 2) * TANK;
 	const multiplier =
-		!barrel && !mine && b.tanks[owner]?.character === "strayCat" ? 1.2 : 1;
+		!barrel && !mine && owner !== null && b.tanks[owner]?.character === "strayCat" ? 1.2 : 1;
 	let next = addEvent(b, {
 		kind: "impact",
 		point: hit,
@@ -1061,6 +1084,35 @@ export function moveGroup(
 	return { battle: interact ? collect(applyHazards(moved)) : moved, travel };
 }
 
+function dropBarrels(b: Battle, xs: number[], y: number): Battle {
+	// 1フレームで通過する薄い足場も検出する。威力は衝突時に抽選する。
+	const bottom = y + 600 * STEP;
+	const falling: number[] = [];
+	let next = b;
+	for (const x of xs) {
+		let row = y;
+		for (; row <= bottom && row < HEIGHT; row++) {
+			const direct = b.tanks.findIndex((t) =>
+				isAlive(t) && Math.abs(t.x - x) <= TANK / 2 && row >= t.y - 38 && row < t.y,
+			);
+			if (direct < 0 && !solid(b.ground, x, row)) continue;
+			const seed = random(next.seed);
+			const roll = toSample(seed);
+			next = blast({ ...next, seed }, { x, y: row }, 0, null, direct, {
+				barrel: roll < 0.3 ? "weak" : roll < 0.9 ? "normal" : "strong",
+			});
+			break;
+		}
+		if (row > bottom && bottom < HEIGHT) falling.push(x);
+	}
+	return {
+		...next,
+		rain: { xs: falling, y: bottom },
+		delay: falling.length ? 0 : 0.65,
+		notice: falling.length ? b.notice : "爆撃が終わりました",
+	};
+}
+
 export function tick(b: Battle, direction: Direction = 0): Battle {
 	if (b.phase === "flight") {
 		const moved = advancePlatform(b);
@@ -1090,6 +1142,8 @@ export function tick(b: Battle, direction: Direction = 0): Battle {
 	if (b.phase !== "settle" && battleEnded(updated) && !airborne(updated))
 		return { ...updated, phase: "out" };
 	if (b.phase !== "settle") return updated;
+	if (b.rain?.y !== undefined && b.rain.xs.length)
+		return dropBarrels(updated, b.rain.xs, b.rain.y);
 	updated.delay = Math.max(0, b.delay - STEP);
 	return updated.delay === 0 && !airborne(updated)
 		? nextTurn({ ...updated, shells: undefined })
