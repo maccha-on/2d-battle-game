@@ -31,7 +31,7 @@ export const weapons = [
 	{ name: "徹甲弾", damage: 40, radius: 0.3, tip: "高威力・小さな穴" },
 	{ name: "爆風弾", damage: 20, radius: 0.5, tip: "周囲の戦車を吹き飛ばす" },
 	{ name: "ワープ弾", damage: 0, radius: 0, tip: "着弾した足場へ移動" },
-	{ name: "掘削弾", damage: 15, radius: 1, tip: "着弾時の進行方向へ深く掘る" },
+	{ name: "掘削弾", damage: 15, radius: 1.5, tip: "着弾時の進行方向へ深く掘る" },
 ] as const;
 type Body = Point & { vx: number; vy: number };
 export type EliminationReason =

@@ -243,17 +243,17 @@ it("徹甲弾は直撃40、爆風弾は周囲を吹き飛ばす", () => {
 	expect(blast.tanks[1]?.vx).toBeGreaterThan(0);
 	expect(blast.tanks[1]?.vy).toBeLessThan(0);
 });
-it("掘削弾は通常弾と同じ幅で着弾点から2倍の深さまで掘る", () => {
+it("掘削弾は通常弾の半径の3倍の幅と深さで掘る", () => {
 	const b = flatBattle();
 	const normal = land(b, 800, 400);
 	const drill = land({ ...b, weapon: 4 }, 800, 400);
 	expect(solid(normal.ground, 800, 446)).toBe(true);
-	expect(solid(drill.ground, 800, 486)).toBe(false);
-	expect(solid(drill.ground, 800, 490)).toBe(true);
-	expect(solid(drill.ground, 842, 402)).toBe(false);
-	expect(solid(drill.ground, 844, 402)).toBe(true);
-	expect(solid(drill.ground, 840, 470)).toBe(true);
-	expect(solid(drill.ground, 820, 470)).toBe(false);
+	expect(solid(drill.ground, 800, 530)).toBe(false);
+	expect(solid(drill.ground, 800, 534)).toBe(true);
+	expect(solid(drill.ground, 864, 402)).toBe(false);
+	expect(solid(drill.ground, 866, 402)).toBe(true);
+	expect(solid(drill.ground, 860, 500)).toBe(true);
+	expect(solid(drill.ground, 820, 500)).toBe(false);
 });
 
 it.each([0, STEEL] as const)("同時操作の掘削弾は横に掘り進み、空洞または鉄で止まる (%i)", (barrier) => {
